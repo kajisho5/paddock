@@ -82,11 +82,18 @@ function Drag($x1, $y1, $x2, $y2) {
   Start-Sleep -Milliseconds 400; [W]::Up(); Start-Sleep 1
 }
 function Click($x, $y) { Move-To $x $y; [W]::Down(); Start-Sleep -Milliseconds 60; [W]::Up(); Start-Sleep 1 }
-function TryReorder() {   # 1番目の演者を、3番目の下へドラッグ → 並びが変わったか
-  $a = El "架空 一郎"; $c = El "架空 三郎"
-  if (-not $a -or -not $c) { Write-Host "（演者の行が見つからない）"; return $false }
+function Order() {   # いまの発表順（上から）
+  $y = @{}; foreach ($n in "架空 一郎", "架空 二郎", "架空 三郎") { $r = El $n; if ($r) { $y[$n] = $r } }
+  return @($y.GetEnumerator() | Sort-Object { $_.Value.Y })
+}
+function TryReorder() {   # いちばん上の演者を、いちばん下へドラッグ → 並びが変わったか（並びは PC に残るので、いまの並びを見てから動かす）
+  $o = Order
+  if ($o.Count -ne 3) { Write-Host "（演者の行が見つからない）"; return $false }
+  $a = $o[0].Value; $c = $o[2].Value; $want = "$($o[1].Key)・$($o[2].Key)・$($o[0].Key)"
   Drag ($a.X + $a.Width / 2) ($a.Y + $a.Height / 2) ($c.X + $c.Width / 2) ($c.Y + $c.Height + 6)
-  return (El "架空 一郎").Y -gt (El "架空 三郎").Y
+  $now = ((Order) | ForEach-Object Key) -join "・"
+  Write-Host "    前：$(($o | ForEach-Object Key) -join "・") → 後：$now"
+  return $now -eq $want
 }
 
 if ($Kind -eq "GATE") {
@@ -123,8 +130,8 @@ if ($Kind -eq "SADDLE") {   # ほかのアプリからファイルをドロッ�
   Start-Sleep 2
   $r = El "002_架空 二郎"
   if ($r) { Click ($r.X + $r.Width / 2) ($r.Y + $r.Height / 2) } else { Bad "演者の行が見つからない" }
-  $src = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object System.Windows.Forms.Form; `$f.Text='架空のエクスプローラー'; `$f.StartPosition='Manual'; `$f.SetBounds(0,300,210,160); `$f.TopMost=`$true; `$d = New-Object System.Windows.Forms.DataObject; `$c = New-Object System.Collections.Specialized.StringCollection; [void]`$c.Add('$temp\差し替え.pdf'); `$d.SetFileDropList(`$c); `$f.Add_MouseDown({ [void]`$f.DoDragDrop(`$d, 'Copy') }); [System.Windows.Forms.Application]::Run(`$f)"
-  Start-Sleep 5
+  $src = Start-Process pwsh -PassThru -WindowStyle Hidden -ArgumentList "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object System.Windows.Forms.Form; `$f.Text='架空のエクスプローラー'; `$f.StartPosition='Manual'; `$f.SetBounds(0,300,210,160); `$f.TopMost=`$true; `$d = New-Object System.Windows.Forms.DataObject; `$c = New-Object System.Collections.Specialized.StringCollection; [void]`$c.Add('$temp\差し替え.pdf'); `$d.SetFileDropList(`$c); `$f.Add_MouseDown({ [void]`$f.DoDragDrop(`$d, 'Copy') }); `$f.Show(); `$f.Hide(); `$f.Show(); [System.Windows.Forms.Application]::Run(`$f)"
+  if (Until 15 { [W]::IsWindowVisible([W]::Find([uint32]$src.Id, "架空のエクスプローラー")) }) { Start-Sleep 1 } else { Bad "ドラッグ元のウィンドウが出ない" }
   $z = El "ここにファイル・フォルダをドロップ"
   if ($z) { Drag 100 400 ($z.X + $z.Width / 2) ($z.Y + $z.Height / 2) } else { Bad "ドロップする場所が見つからない" }
   $q = "root=$((Api "/api/state").roots[0].id)&group=$([uri]::EscapeDataString("第1会場/S01 0900-1000 架空セッション/002_架空 二郎"))"
@@ -199,6 +206,14 @@ if (WaitUi 60) { Ok "新しい exe が起動できないときは、前のもの
 if (-not (Test-Path (Join-Path $rt "app\BADEXE.txt")) -and -not (PrevLeft)) { Ok "exe・runtime が前のものに戻った" } else { Bad "exe・runtime が前のものに戻っていない" }
 Quit "壊れた exe から戻したあと"
 
+# 新しい exe が、起動してもすぐ終わってしまうとき（部品が足りない・ウイルス対策ソフトに止められた など）
+Stage "DIES.txt"
+Copy-Item -Force "$env:SystemRoot\System32\whoami.exe" (Join-Path $up "files\$Name.exe")
+Launch $arg
+if (WaitUi 60) { Ok "新しい exe がすぐ終わるときも、前のもので起動する（$(UiSec) 秒）" } else { Bad "新しい exe がすぐ終わるときに戻らない" }
+if (-not (Test-Path (Join-Path $rt "app\DIES.txt")) -and -not (PrevLeft)) { Ok "exe・runtime が前のものに戻った（2回目）" } else { Bad "exe・runtime が前のものに戻っていない（2回目）" }
+Quit "すぐ終わる exe から戻したあと"
+
 # 新しいエンジンが動かないとき：前のバージョンに自動で戻る
 Stage "BROKEN.txt"
 Set-Content (Join-Path $up "files\runtime\app\$($App.pyc)") "こわれたファイル"
@@ -258,18 +273,29 @@ if ($Prev) {
   Copy-Item "$rt\shell.log" (Join-Path $Out "shell_from_release.log") -ErrorAction SilentlyContinue
 }
 
-# ---------------- ウィンドウを作れない PC（WebView2 が使えない など）：これまでの形（Chrome / Edge）で開く
-if ($Kind -eq "GATE") {
-  $wv = "$env:LOCALAPPDATA\com.seventhwell.paddock.gate"      # GATE の画面の記録の場所。ここをふさぐと、ウィンドウを作れない
-  Until 15 { Remove-Item -Recurse -Force $wv -ErrorAction SilentlyContinue; -not (Test-Path $wv) } | Out-Null
-  Set-Content $wv "ふさぐ"
-  Launch
-  $win = Until 60 { Get-Process msedge, chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*$($App.title)*" } | Select-Object -First 1 }
-  if ((Ping) -and $win) { Ok "ウィンドウを作れないときは、$($win.ProcessName) で開く" } else { Bad "ウィンドウを作れないときに開かない（$((Ping).version)）" }
-  (ShellLog) -split "`n" | Select-Object -Last 5 | ForEach-Object { Write-Host "    $_" }
-  Shot "8-no-window"
-  try { Api "/api/quit" "{}" | Out-Null } catch { Bad "終了を頼めない: $_" }
-  if (WaitEnd 30) { Ok "終了した（Chrome / Edge で開いたあと）" } else { Bad "終わらない（Chrome / Edge で開いたあと）" }
+# ---------------- WebView2 の準備ができない PC：1分ほど待ってから、これまでの形（Chrome / Edge）で開く
+Place "$temp\試験 用 フォルダ"
+Get-Process msedge, chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+Set-Content "$temp\ふさぐ" "架空のデータ"
+$env:WEBVIEW2_USER_DATA_FOLDER = "$temp\ふさぐ"      # 画面の記録の場所に、同じ名前のファイルがある：WebView2 の準備ができない
+Launch $arg
+function Browser() { Get-Process msedge, chrome -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*$($App.title)*" } | Select-Object -First 1 }
+$win = Until 120 { Browser }
+$sec = [int](([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $t0) / 1000)
+if ((WaitPing 10 $Ver) -and $win) { Ok "ウィンドウの準備ができないときは、$($win.ProcessName) で開く（$sec 秒）" } else { Bad "ウィンドウの準備ができないときに開かない（$((Ping).version)）" }
+$h = [W]::Find((MyPid), $App.title)
+if ($h -eq [IntPtr]::Zero -or -not [W]::IsWindowVisible($h)) { Ok "準備できなかったウィンドウは隠れている" } else { Bad "準備できなかったウィンドウが残っている" }
+(ShellLog).Substring($mark) -split "`n" | ForEach-Object { Write-Host "    $_" }
+Start-Sleep 2
+Shot "8-no-window"
+if ($win) {   # ブラウザのウィンドウを閉じて、もう一度起動すると、また開く
+  $win.CloseMainWindow() | Out-Null
+  Until 10 { -not (Browser) } | Out-Null
+  Start-Process $exe | Out-Null
+  if ((Until 20 { Browser }) -and (Until 10 { (Alive) -eq 2 })) { Ok "もう一度起動すると、また開く" } else { Bad "もう一度起動しても開かない（$(Alive)）" }
 }
+$env:WEBVIEW2_USER_DATA_FOLDER = ""
+try { Api "/api/quit" "{}" | Out-Null } catch { Bad "終了を頼めない: $_" }
+if (WaitEnd 30) { Ok "終了した（Chrome / Edge で開いたあと）" } else { Bad "終わらない（Chrome / Edge で開いたあと）" }
 Write-Host "うまくいかなかったもの：$script:fail"
 exit $script:fail

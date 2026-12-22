@@ -220,7 +220,7 @@ NAS上のファイルを作る・書く・消す・名前を変える処理は�
 - **Windows 10 / 11（64bit）：インストール不要**
   - 画面を出す `PADDOCK_SCOUT.exe` と、Python（`runtime\python`、python.org公式の「Windows embeddable package」3.13.16）を同梱しています。
   - フォルダの中だけで動き、レジストリやシステムには何も書き込みません。USBメモリに入れて持ち運んでも動きます。
-  - 画面の表示には、Windows に入っている部品（WebView2）を使います。Chrome / Edge は不要です。WebView2 が無い・古い PC では、これまでどおり Chrome / Edge の専用ウィンドウで開きます。
+  - 画面の表示には、Windows に入っている部品（WebView2）を使います。Chrome / Edge は不要です。WebView2 が無い・古い PC では、これまでどおり Chrome / Edge の専用ウィンドウで開きます（あるのに準備ができないときも、1分ほど待ってから切り替えます）。
 - **Mac（macOS 11 以降、Apple シリコン・Intel どちらも）**：`PADDOCK_SCOUT_Mac-<バージョン>.dmg` を開き、「PADDOCK SCOUT.app」を「アプリケーション」フォルダにドラッグして起動します（Apple の署名・公証済み。Python は中に入っています）。動いている間はメニューバーにアイコンが出ます。設定は `~/ライブラリ/Application Support/PADDOCK SCOUT` に保存されます。画面は Chrome があれば専用ウィンドウ、無ければ既定のブラウザで開きます。
 
 ## 起動

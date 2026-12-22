@@ -14,6 +14,7 @@
   runtime/app/sw_nas_reception.pyc, runtime/app/sw_nas_watch.pyc, runtime/python/*
 """
 import base64
+import datetime
 import os
 import py_compile
 import re
@@ -101,9 +102,12 @@ def build(kind, emb, outdir, window):
             raise SystemExit("LICENSE.txt の見出しが想定と違います")
         lic = lic.replace("PADDOCK SCOUT 利用条件", "%s 利用条件" % v["title"], 1)
         out = os.path.join(outdir, "%s_v%s_Windows.zip" % (top, version))
+        # ファイルの日時は、作った日時（日本時間）にする。Windows は exe の設定（マニフェスト）を「場所と日時」で
+        # キャッシュするので、いつも同じ日時にすると、前のバージョンに上書きで展開したときに前の設定のまま起動しようとして失敗する
+        now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).timetuple()[:6]
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             def add(name, data, mode=0o644):
-                zi = zipfile.ZipInfo(top + "/" + name, date_time=(2026, 10, 10, 12, 0, 0))
+                zi = zipfile.ZipInfo(top + "/" + name, date_time=now)
                 zi.compress_type = zipfile.ZIP_DEFLATED
                 zi.external_attr = (stat.S_IFREG | mode) << 16
                 z.writestr(zi, data)

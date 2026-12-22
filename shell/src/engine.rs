@@ -228,6 +228,7 @@ pub fn spawn_engine(st: &Shared, fallback: bool) -> Result<(Child, PathBuf), Str
         .env("SW_NAS_AUTOQUIT", "1")
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUNBUFFERED", "1")
+        .env_remove("PADDOCK_WAIT_PID")
         .current_dir(&st.dir)
         .stdin(Stdio::null());
     match out {
@@ -347,7 +348,7 @@ fn boot(app: &AppHandle, st: &Arc<Shared>) -> bool {
     }
     let t0 = Instant::now();
     while !ping(def, port).map(|p| p.version == def.version || !spawned).unwrap_or(false) {
-        if st.no_window.load(Ordering::SeqCst) {
+        if st.no_window() {
             stop_child(st); // ウィンドウを使わない形で起動し直す
             return false;
         }
@@ -405,6 +406,10 @@ fn watch(app: &AppHandle, st: &Arc<Shared>) -> bool {
     let mut tip = String::new();
     loop {
         thread::sleep(Duration::from_secs(2));
+        if st.no_window() {
+            leave(st);
+            return false;
+        }
         if let Some(p) = ping(def, port) {
             misses = 0;
             if need_nav {
@@ -498,6 +503,20 @@ fn watch(app: &AppHandle, st: &Arc<Shared>) -> bool {
     }
 }
 
+/// ウィンドウを使わない形で起動し直すために、エンジンに終わってもらう。断られたとき（受け取りの途中など）は動かしたままにする
+/// （このあと起動するエンジンが、動いているエンジンの画面を Chrome / Edge で開く）
+fn leave(st: &Shared) {
+    let mut gone = st.child.lock().unwrap().is_none();
+    if !matches!(post_quit(st, Duration::from_secs(5)), Some((200, _))) {
+        return;
+    }
+    let t0 = Instant::now();
+    while (!gone || port_busy(st.port)) && t0.elapsed() < Duration::from_secs(30) {
+        thread::sleep(Duration::from_millis(200));
+        gone = gone || child_exit(st).is_some();
+    }
+}
+
 /// このウィンドウが終わるとき：エンジンがまだ動いていれば（Windows の終了・サインアウト）、後片付けして終わってもらう
 pub fn on_exit(st: &Shared) {
     if !st.engine_up.load(Ordering::SeqCst) || st.quitting.swap(true, Ordering::SeqCst) {
@@ -539,7 +558,7 @@ fn confirm_update(st: &Arc<Shared>) {
 pub fn navigate(app: &AppHandle, st: &Shared) {
     let t0 = Instant::now();
     let w = loop {
-        if st.closed.load(Ordering::SeqCst) || st.no_window.load(Ordering::SeqCst) {
+        if st.closed.load(Ordering::SeqCst) || st.no_window() {
             return;
         }
         match main_window(app) {
@@ -558,7 +577,7 @@ pub fn navigate(app: &AppHandle, st: &Shared) {
     }
 }
 
-// ---------------------------------------------------------------- ウィンドウを使わないとき（WebView2 が無い・--browser default・ウィンドウを作れない）
+// ---------------------------------------------------------------- ウィンドウを使わないとき（WebView2 が無い・古い・準備が終わらない・--browser default）
 /// Chrome / Edge（または既定のブラウザ）で開き、エンジンが止まるまで待つ（エラーで止まったら知らせる）
 pub fn fallback_run(st: &Shared) {
     let title = st.app.title;
@@ -579,6 +598,18 @@ pub fn fallback_run(st: &Shared) {
         }
     }
     plain_message(title, &format!("{} が止まりました（終了コード {:?}）。\n\n{}\n\n記録: {}", title, code, log_tail(&logp), logp.display()));
+}
+
+/// ウィンドウを使わずに動いているとき：画面をもう一度開く（もう1つ起動したエンジンは、動いているエンジンの画面を開いて終わる）
+pub fn reopen(st: &Arc<Shared>) {
+    let st = Arc::clone(st);
+    thread::spawn(move || {
+        if ping(st.app, st.port).is_some() {
+            if let Ok((mut c, _)) = spawn_engine(&st, true) {
+                let _ = c.wait();
+            }
+        }
+    });
 }
 
 /// エンジンが応えたら、入れ替えたバージョンが動いたとみなす

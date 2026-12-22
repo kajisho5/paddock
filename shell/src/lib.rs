@@ -5,14 +5,14 @@
 //   ・タスクバー右下のアイコン（画面を開く・終了。GATE は「常に最前面」も）
 //   ・ウィンドウを閉じても裏で動く。SCOUT だけは、閉じてしばらくするとエンジンも終わる（ほかの PC が見ているあいだは続ける）
 //   ・2回目の起動は、開いているウィンドウを前に出すだけ
-//   ・WebView2 が無い・古い PC では、これまでの形（Chrome / Edge ＋エンジンのアイコン）で動かす
+//   ・WebView2 が無い・古い・準備が終わらない PC では、これまでの形（Chrome / Edge ＋エンジンのアイコン）で動かす
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -49,6 +49,15 @@ pub struct AppDef {
 /// ウィンドウを閉じてから終わるまで（SCOUT）
 const CLOSE_WAIT: Duration = Duration::from_secs(20);
 
+/// ウィンドウの準備（WebView2）を待つ時間。過ぎたら、これまでの形（Chrome / Edge）で開く。
+/// PC の電源を入れて初めての起動では 20 秒ほどかかることがあるので、長めにする
+const WINDOW_WAIT: Duration = Duration::from_secs(60);
+
+/// ウィンドウの状態（Shared の window）
+const MAKING: u8 = 0;
+const MADE: u8 = 1;
+const GAVE_UP: u8 = 2; // 作れなかった：これまでの形で動かしている
+
 pub(crate) struct Shared {
     app: &'static AppDef,
     args: Vec<OsString>, // 起動オプション（エンジンに渡す）
@@ -61,7 +70,7 @@ pub(crate) struct Shared {
     closed: AtomicBool,                // ウィンドウを閉じている（画面を読み込んでいない）
     closed_at: Mutex<Option<Instant>>, // 閉じた時刻
     ending: AtomicBool,                // 閉じられたので、エンジンに終了を頼んだ
-    no_window: AtomicBool,             // ウィンドウを作れなかった
+    window: AtomicU8,                  // ウィンドウの状態（MAKING・MADE・GAVE_UP）
     quitting: AtomicBool,
     engine_up: AtomicBool, // エンジンが応えている
     ipc_seen: AtomicBool,  // 画面が出た（画面から呼ばれた）
@@ -88,6 +97,14 @@ impl Shared {
     /// 閉じたら終わるか（画面を自動で開かない起動のときは、閉じても動かし続ける）
     fn ends_on_close(&self) -> bool {
         self.app.ends && !self.has_arg("--no-browser")
+    }
+    /// ウィンドウを作れず、これまでの形（Chrome / Edge）で動かしているか
+    fn no_window(&self) -> bool {
+        self.window.load(Ordering::SeqCst) == GAVE_UP
+    }
+    /// ウィンドウができた（MADE）・あきらめた（GAVE_UP）を決める。先に決まったほうだけが true
+    fn settle(&self, to: u8) -> bool {
+        self.window.compare_exchange(MAKING, to, Ordering::SeqCst, Ordering::SeqCst).is_ok()
     }
     fn closed_long(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
@@ -286,6 +303,11 @@ fn webview_dir(st: &Shared) -> Option<PathBuf> {
 }
 
 fn build_window(app: &tauri::App, st: &Arc<Shared>) -> tauri::Result<()> {
+    match dev_env("PADDOCK_WINDOW").as_deref() {
+        Some("err") => return Err(tauri::Error::WebviewNotFound), // 開発・試験用：作れないとき
+        Some("hang") => thread::sleep(WINDOW_WAIT * 3),           // 開発・試験用：準備が終わらないとき
+        _ => {}
+    }
     let def = st.app;
     // 起動中の画面：アプリの名前と明るさを渡す
     let splash = format!("index.html?{}{}", def.title.replace(' ', "%20"), if def.dark { "" } else { "&light" });
@@ -334,6 +356,35 @@ fn build_window(app: &tauri::App, st: &Arc<Shared>) -> tauri::Result<()> {
         let _ = w.set_focus();
     }
     Ok(())
+}
+
+/// ウィンドウを出せなかった：エンジンに終わってもらい、これまでの形（Chrome / Edge）で動かし直す。
+/// エンジンが終わるまで、このプロセスも残る
+fn without_window(st: &Shared, why: &str, watcher: thread::JoinHandle<()>) {
+    st.note(&format!("ウィンドウを出せませんでした（{}）。これまでの形（Chrome / Edge）で起動します", why));
+    hide_own_windows();
+    let _ = watcher.join(); // エンジンが終わるのを待つ（見守りの処理が終わらせる）
+    engine::fallback_run(st);
+    std::process::exit(0);
+}
+
+/// このプロセスのウィンドウを隠す（準備が終わらないウィンドウは、閉じるボタンも効かないため）
+fn hide_own_windows() {
+    #[cfg(windows)]
+    {
+        use windows_sys::core::BOOL;
+        use windows_sys::Win32::Foundation::{HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible, ShowWindowAsync, SW_HIDE};
+        unsafe extern "system" fn hide(h: HWND, _: LPARAM) -> BOOL {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, &mut pid);
+            if pid == std::process::id() && IsWindowVisible(h) != 0 {
+                ShowWindowAsync(h, SW_HIDE);
+            }
+            1
+        }
+        unsafe { EnumWindows(Some(hide), 0) };
+    }
 }
 
 /// タスクバー右下のアイコン
@@ -482,8 +533,8 @@ fn swap_if_ready(st: &Shared) -> bool {
         }
     }
     let Some(v) = u.apply() else { return false };
-    if u.relaunch(&st.args) {
-        return true; // 新しいバージョンを起動した
+    if u.relaunch_new(&st.args, Duration::from_secs(20)) {
+        return true; // 新しいバージョンが始まった
     }
     // 新しい exe を起動できない（ウイルス対策ソフトに止められた など）：前のものに戻して、このまま起動を続ける
     if u.swap_back(&v, "新しい exe を起動できませんでした") {
@@ -570,9 +621,6 @@ pub fn run(def: &'static AppDef, mut context: tauri::Context) {
     let dir = exe_dir();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let port = port_arg(&args).or_else(|| dev_env("PADDOCK_PORT").and_then(|p| p.parse().ok())).unwrap_or(def.port);
-    if let Some(pid) = std::env::var("PADDOCK_WAIT_PID").ok().and_then(|p| p.parse::<u32>().ok()) {
-        wait_exit(pid, Duration::from_secs(30)); // アップデートで起動し直したとき：前のウィンドウが閉じるのを待つ
-    }
     let (work, data, swap) = places(def, &dir);
     let pinned = def.pin
         && fs::read_to_string(work.join("shell.json"))
@@ -592,7 +640,7 @@ pub fn run(def: &'static AppDef, mut context: tauri::Context) {
         closed: AtomicBool::new(args.iter().any(|a| a == "--no-browser")), // 画面を自動で開かない：アイコンだけで始める
         closed_at: Mutex::new(None),
         ending: AtomicBool::new(false),
-        no_window: AtomicBool::new(false),
+        window: AtomicU8::new(MAKING),
         quitting: AtomicBool::new(false),
         engine_up: AtomicBool::new(false),
         ipc_seen: AtomicBool::new(false),
@@ -603,6 +651,13 @@ pub fn run(def: &'static AppDef, mut context: tauri::Context) {
         selftest: std::env::var("PADDOCK_SELFTEST").map(|v| v == "1").unwrap_or(false),
         args,
     };
+    if let Some(pid) = std::env::var("PADDOCK_WAIT_PID").ok().and_then(|p| p.parse::<u32>().ok()) {
+        // アップデートで起動し直したとき：始まったことを知らせて、前のウィンドウが閉じるのを待つ
+        if let Some(u) = updater(&st) {
+            u.alive();
+        }
+        wait_exit(pid, Duration::from_secs(30));
+    }
     // エンジンが動いていないときだけ（ウィンドウを閉じても、裏でコピー中のことがある）
     if !port_busy(port) && swap_if_ready(&st) {
         return;
@@ -636,7 +691,14 @@ pub fn run(def: &'static AppDef, mut context: tauri::Context) {
 
     let st2 = Arc::clone(&st);
     let built = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            let st = app.state::<Arc<Shared>>();
+            if st.no_window() {
+                engine::reopen(&st);
+            } else {
+                show_main(app);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Arc::clone(&st))
         .invoke_handler(tauri::generate_handler![
@@ -651,16 +713,26 @@ pub fn run(def: &'static AppDef, mut context: tauri::Context) {
             // エンジンの起動は、ウィンドウを作るのを待たずに始める
             let (handle, s) = (app.handle().clone(), Arc::clone(&st2));
             let watcher = thread::spawn(move || engine::start_and_watch(handle, s));
-            if let Err(e) = build_window(app, &st2) {
-                // ウィンドウを作れなかった（WebView2 が壊れている など）：これまでの形（Chrome / Edge）で動かす
-                st2.note(&format!("ウィンドウを作れませんでした（{}）。これまでの形で起動します", e));
-                st2.no_window.store(true, Ordering::SeqCst);
-                let (handle, s) = (app.handle().clone(), Arc::clone(&st2));
-                thread::spawn(move || {
-                    let _ = watcher.join(); // 起動しかけたエンジンが止まるのを待つ
-                    engine::fallback_run(&s);
-                    handle.exit(0);
-                });
+            // ウィンドウを作れない・いつまでも準備が終わらない（WebView2 が壊れている など）ときは、これまでの形で動かし直す
+            let (tx, rx) = mpsc::channel();
+            let s = Arc::clone(&st2);
+            thread::spawn(move || {
+                let why = match rx.recv_timeout(WINDOW_WAIT) {
+                    Ok(None) => return, // できた
+                    Ok(Some(e)) => e,
+                    Err(_) => format!("{} 秒たっても準備が終わりません", WINDOW_WAIT.as_secs()),
+                };
+                if s.settle(GAVE_UP) {
+                    without_window(&s, &why, watcher);
+                }
+            });
+            let made = build_window(app, &st2);
+            let ok = made.is_ok() && st2.settle(MADE);
+            let _ = tx.send(made.err().map(|e| e.to_string()));
+            if !ok {
+                if let Some(w) = main_window(app.handle()) {
+                    let _ = w.hide(); // あきらめたあとにできた：もう Chrome / Edge で開いている
+                }
                 return Ok(());
             }
             st2.note("ウィンドウができました");

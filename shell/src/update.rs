@@ -10,7 +10,9 @@ use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
+use std::thread;
+use std::time::{Duration, Instant};
 
 const TRIES: u32 = 3; // 動くのを確かめられないまま、この回数起動したら前のバージョンに戻す
 
@@ -53,6 +55,9 @@ impl Upd {
     }
     fn step_file(&self) -> PathBuf {
         self.dir.join("runtime_step.txt")
+    }
+    fn alive_file(&self) -> PathBuf {
+        self.dir.join("runtime_alive.txt")
     }
     fn has_app(&self, runtime: &Path) -> bool {
         runtime.join("app").join(self.pyc).is_file()
@@ -112,6 +117,7 @@ impl Upd {
         }
         let _ = fs::remove_dir_all(self.rt_bad());
         let _ = fs::remove_file(self.with(".bad"));
+        let _ = fs::remove_file(self.alive_file());
         if !self.pending() {
             // 半端な残り（片付けの途中で止まった など）
             let _ = fs::remove_dir_all(self.rt_prev());
@@ -178,8 +184,8 @@ impl Upd {
             false
         };
         let _ = fs::remove_file(&bad);
-        if fs::rename(&exe, &bad).is_err() {
-            return undo();
+        if exe.exists() && fs::rename(&exe, &bad).is_err() {
+            return undo(); // （exe が無いのは、ウイルス対策ソフトに消されたとき：前のものを置くだけ）
         }
         if fs::rename(&prev, &exe).is_err() {
             let _ = fs::rename(&bad, &exe);
@@ -271,15 +277,38 @@ impl Upd {
         Some(v)
     }
 
+    fn start(&self, args: &[OsString]) -> Option<Child> {
+        let mut c = Command::new(self.me());
+        c.args(args).current_dir(&self.dir).env("PADDOCK_WAIT_PID", std::process::id().to_string());
+        c.spawn().ok()
+    }
+
     /// この exe（入れ替えたあとなら入れ替わった exe）を、同じ起動オプションで起動し直す。
     /// 新しいほうは、このウィンドウが閉じるのを待ってから始まる
     pub fn relaunch(&self, args: &[OsString]) -> bool {
-        Command::new(self.me())
-            .args(args)
-            .current_dir(&self.dir)
-            .env("PADDOCK_WAIT_PID", std::process::id().to_string())
-            .spawn()
-            .is_ok()
+        self.start(args).is_some()
+    }
+
+    /// 入れ替えた新しい exe を起動し、本当に始まったかを確かめる（limit まで）。
+    /// 始まらずに終わってしまったら（部品が足りない・ウイルス対策ソフトに止められた など）false
+    pub fn relaunch_new(&self, args: &[OsString], limit: Duration) -> bool {
+        let mark = self.alive_file();
+        let _ = fs::remove_file(&mark);
+        let Some(mut c) = self.start(args) else { return false };
+        let t0 = Instant::now();
+        while !mark.exists() && t0.elapsed() < limit {
+            if !matches!(c.try_wait(), Ok(None)) {
+                return false; // 新しい exe は、この exe が終わるのを待っているはずなのに、先に終わった
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let _ = fs::remove_file(&mark);
+        true
+    }
+
+    /// 起動し直されたほう：始まったことを、待っている exe に知らせる
+    pub fn alive(&self) {
+        let _ = File::create(self.alive_file());
     }
 }
 
@@ -377,6 +406,36 @@ mod tests {
         assert_eq!(get(d.join(EXE)), "exe1");
         assert!(get(d.join("runtime/update_failed.txt")).contains("足りません"));
     }
+
+    /// 新しい exe が、起動してすぐ終わる・ウイルス対策ソフトに消された：前のものに戻す
+    #[test]
+    fn new_exe_does_not_run() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let sh = |body: &str| {
+                let (d, u) = setup("dies");
+                put(d.join("runtime_update/files").join(EXE), &format!("#!/bin/sh\n{}\n", body));
+                fs::set_permissions(d.join("runtime_update/files").join(EXE), fs::Permissions::from_mode(0o755)).unwrap();
+                u.apply().unwrap();
+                (d, u)
+            };
+            let (_d, u) = sh("exit 3");
+            assert!(!u.relaunch_new(&[], Duration::from_secs(10)), "すぐ終わったら false");
+            let (d, u) = sh("touch runtime_alive.txt; sleep 3");
+            let t0 = Instant::now();
+            assert!(u.relaunch_new(&[], Duration::from_secs(10)), "始まったら true");
+            assert!(t0.elapsed() < Duration::from_secs(2) && !d.join("runtime_alive.txt").exists());
+        }
+        let (d, u) = setup("gone");
+        u.apply().unwrap();
+        fs::remove_file(d.join(EXE)).unwrap();
+        assert!(!u.relaunch_new(&[], Duration::from_secs(1)));
+        assert!(u.swap_back("2.0.0", "消された"));
+        assert_eq!((get(d.join(EXE)), get(d.join("runtime/app").join(APP_PYC))), ("exe1".into(), "app1".into()));
+        assert!(!d.join("runtime_step.txt").exists());
+    }
+
     /// 入れ替えの途中で電源が切れた：どこで止まっても、次の起動で元に戻してから入れ替え直す
     #[test]
     fn power_loss_while_swapping() {
