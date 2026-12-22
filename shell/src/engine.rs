@@ -242,7 +242,7 @@ pub fn spawn_engine(st: &Shared, fallback: bool) -> Result<(Child, PathBuf), Str
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        cmd.creation_flags(0x0800_0000 | 0x0400_0000); // CREATE_NO_WINDOW・CREATE_DEFAULT_ERROR_MODE（no_error_box を引き継がない）
     }
     let child = cmd.spawn().map_err(|e| format!("エンジンを起動できませんでした（{}）", e))?;
     #[cfg(windows)]

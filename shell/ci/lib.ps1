@@ -1,8 +1,13 @@
 # Windows での起動確認の共通部品（smoke.ps1・after_release.ps1 から読み込む）
 $ErrorActionPreference = "Continue"
 $script:fail = 0
-function Bad($m) { Write-Host "::error::$m"; $script:fail = 1 }
 function Ok($m) { Write-Host "OK $m" }
+function Bad($m) {   # うまくいかなかったこと：そのときの画面と記録も残す
+  $script:fail++
+  Write-Host "::error::$m"
+  Shot "ng-$script:fail"
+  (ShellLog) -split "`n" | Select-Object -Last 6 | ForEach-Object { Write-Host "    $_" }
+}
 
 # アプリごとの違い
 $Apps = @{
@@ -54,6 +59,12 @@ public static class W {
       r.Add(Pid(h) + " " + q.L + "," + q.T + " " + (q.R - q.L) + "x" + (q.B - q.T) + " [" + Class(h) + "] " + Text(h)); return true; }, IntPtr.Zero);
     return r;
   }
+  // 通知（WebView2 が画面の右下に出すもの）の場所
+  public static int[] Popup() {
+    int[] f = null;
+    EnumWindows((h, l) => { RECT q; if (IsWindowVisible(h) && Class(h) == "Chrome_WidgetWin_1" && Text(h) == "" && GetWindowRect(h, out q) && q.R - q.L == 360) { f = new int[] { q.L, q.T, q.R, q.B }; return false; } return true; }, IntPtr.Zero);
+    return f;
+  }
   public static bool Top(IntPtr h) { return ((long)GetWindowLongPtr(h, -20) & 0x8) != 0; }
   // ウィンドウの真ん中に見えているのが、そのアプリ自身か
   public static bool Visible(IntPtr h, uint pid) {
@@ -74,6 +85,16 @@ function Shot($name) {
     $bmp.Save((Join-Path $Out "$name.png")); $g.Dispose(); $bmp.Dispose()
   } catch { Write-Host "（画面を撮れませんでした: $_）" }
 }
+# 条件がそろうまで待つ（最大 $sec 秒）。そろったら、その値を返す
+function Until($sec, [scriptblock]$cond) {
+  $limit = (Get-Date).AddSeconds($sec)
+  while ($true) {
+    $v = & $cond
+    if ($v) { return $v }
+    if ((Get-Date) -gt $limit) { return $null }
+    Start-Sleep -Milliseconds 250
+  }
+}
 function Count($n) { @(Get-Process -Name $n -ErrorAction SilentlyContinue).Count }
 # 起動したもの（画面の exe ＋ エンジン）の数
 function Alive() { (Count $Name) + (Count "${Name}_core") }
@@ -85,40 +106,46 @@ function Place($folder) {
   $script:rt = Join-Path $dir "runtime"
   $script:up = Join-Path $dir "runtime_update"
 }
-function Ping() { try { return Invoke-RestMethod "$Base/api/ping" -TimeoutSec 2 } catch { return $null } }
-# 応えるまで待つ（ver を渡すと、そのバージョンが応えるまで）
-function WaitPing($sec, $ver = "") {
-  for ($i = 0; $i -lt $sec * 4; $i++) {
-    $p = Ping
-    if ($p -and $p.app -eq $App.title -and (-not $ver -or $p.version -eq $ver)) { return $p }
-    Start-Sleep -Milliseconds 250
-  }
-  return $null
-}
 function ShellLog() { return "" + (Get-Content "$rt\shell.log" -Raw -Encoding utf8 -ErrorAction SilentlyContinue) }
-# いちばん新しい起動のあとに、画面が出たか
+# 起動する（$mark：この起動より前の記録の長さ、$t0：起動した時刻）
+function Launch($a = $null) {
+  $script:mark = (ShellLog).Length
+  $script:t0 = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  if ($a) { Start-Process $exe -ArgumentList $a | Out-Null } else { Start-Process $exe | Out-Null }
+}
+# いまの起動のあとに、画面が出たか（入れ替え・戻しで起動し直したときは、いちばん新しい起動のあとか）
 function Connected() {
   $t = ShellLog
-  return $t.LastIndexOf("画面とつながりました", [StringComparison]::Ordinal) -gt $t.LastIndexOf("起動（ポート", [StringComparison]::Ordinal)
+  $u = $t.LastIndexOf("画面とつながりました", [StringComparison]::Ordinal)
+  return $u -ge $mark -and $u -gt $t.LastIndexOf("起動（ポート", [StringComparison]::Ordinal)
 }
-function WaitUi($sec = 60) {
-  for ($i = 0; $i -lt $sec * 4; $i++) { if (Connected) { return $true }; Start-Sleep -Milliseconds 250 }
-  return $false
+function WaitUi($sec = 60) { return [bool](Until $sec { Connected }) }
+function UiSec() {   # 起動してから画面が出るまでの秒数（exe を起動した時刻から、画面がウィンドウを呼ぶまで）
+  $m = [regex]::Matches((ShellLog), '(?m)^\[(\d+)\.(\d{3})\] 画面とつながりました')
+  if (-not $m.Count) { return $null }
+  $x = $m[$m.Count - 1]
+  return [math]::Round(([int64]($x.Groups[1].Value + $x.Groups[2].Value) - $t0) / 1000, 1)
 }
-# 画面を開いてページのトークンを取り、API を呼ぶ
+function Ping() {
+  # 待ち受けていないポートへの接続は、Windows では2秒ほど待たされるので、先に一覧を見る
+  if (-not ([System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object Port -eq $App.port)) { return $null }
+  try { return Invoke-RestMethod "$Base/api/ping" -TimeoutSec 2 } catch { return $null }
+}
+# 応えるまで待つ（$want を渡すと、そのバージョンが応えるまで）
+function WaitPing($sec, $want = "") {
+  return Until $sec { $p = Ping; if ($p -and $p.app -eq $App.title -and (-not $want -or $p.version -eq $want)) { $p } }
+}
+# ページのトークンを取って、API を呼ぶ
 function Api($path, $body = $null) {
   $page = (Invoke-WebRequest -UseBasicParsing "$Base/").Content
   $h = @{ "X-SW-Token" = [regex]::Match($page, '"?token"?:\s*"([^"]+)"').Groups[1].Value }
   if ($null -eq $body) { return Invoke-RestMethod "$Base$path" -Headers $h }
   return Invoke-RestMethod "$Base$path" -Method POST -Headers $h -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($body))
 }
-function WaitEnd($sec) {
-  for ($i = 0; $i -lt $sec * 2 -and (Alive) -gt 0; $i++) { Start-Sleep -Milliseconds 500 }
-  return (Alive) -eq 0
-}
+function WaitEnd($sec) { return [bool](Until $sec { (Alive) -eq 0 }) }
 # 終了（タスクバーのアイコンの［終了］と同じ頼み方）
 function Quit($when) {
   $key = ("" + (Get-Content "$rt\shell.key" -Raw -ErrorAction SilentlyContinue)).Trim()
   try { Invoke-RestMethod "$Base/api/shell/quit" -Method POST -Headers @{ "X-SW-Shell" = $key } -ContentType "application/json" -Body "{}" | Out-Null } catch { Bad "終了を頼めない（$when）: $_" }
-  if (WaitEnd 30) { Ok "終了した（$when）" } else { Bad "終わらない（$when）" }
+  if (WaitEnd 30) { Ok "終了した（$when）" } else { Bad "終わらない（$when）"; Get-Process -Name "$Name*" | Stop-Process -Force }
 }

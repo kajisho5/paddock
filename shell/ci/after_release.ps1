@@ -14,7 +14,7 @@ function End($code) {
   Get-Process $Name, "${Name}_core" -ErrorAction SilentlyContinue | Stop-Process -Force
   exit $code
 }
-Start-Process $exe | Out-Null
+Launch
 $p = WaitPing 90
 Write-Host "起動したバージョン: v$($p.version)"
 if (-not $p -or $p.version -eq $Ver) { Bad "前のリリースが起動しない（v$($p.version)）"; End 1 }

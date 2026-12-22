@@ -5,7 +5,7 @@
 //   ・タスクバー右下のアイコン（画面を開く・終了。GATE は「常に最前面」も）
 //   ・ウィンドウを閉じても裏で動く。SCOUT だけは、閉じてしばらくするとエンジンも終わる（ほかの PC が見ているあいだは続ける）
 //   ・2回目の起動は、開いているウィンドウを前に出すだけ
-//   ・WebView2 が無い PC では、これまでの形（Chrome / Edge ＋エンジンのアイコン）で動かす
+//   ・WebView2 が無い・古い PC では、これまでの形（Chrome / Edge ＋エンジンのアイコン）で動かす
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -530,14 +530,17 @@ fn take_over(st: &Shared) -> bool {
     }
 }
 
-fn webview_missing() -> bool {
+/// ウィンドウの表示に使う部品（WebView2）が使えるか。通知を出すアプリは、通知に対応したバージョン（128）から
+fn webview_ok(def: &AppDef) -> bool {
     #[cfg(windows)]
     {
-        tauri::webview_version().is_err()
+        let major = tauri::webview_version().ok().and_then(|v| v.split('.').next()?.parse::<u32>().ok());
+        major.is_some_and(|m| !def.notify || m >= 128)
     }
     #[cfg(not(windows))]
     {
-        false
+        let _ = def;
+        true
     }
 }
 
@@ -552,7 +555,18 @@ fn log_panics(path: PathBuf) {
     }));
 }
 
+/// 起動できない exe を起動しようとしたとき（入れ替えた exe が壊れている など）に、Windows の確認の画面が出て止まらないようにする
+/// （エラーとして受け取り、前のバージョンに戻す）
+fn no_error_box() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::Diagnostics::Debug::{SetErrorMode, SEM_FAILCRITICALERRORS};
+        SetErrorMode(SEM_FAILCRITICALERRORS);
+    }
+}
+
 pub fn run(def: &'static AppDef, mut context: tauri::Context) {
+    no_error_box();
     let dir = exe_dir();
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let port = port_arg(&args).or_else(|| dev_env("PADDOCK_PORT").and_then(|p| p.parse().ok())).unwrap_or(def.port);
@@ -604,9 +618,9 @@ pub fn run(def: &'static AppDef, mut context: tauri::Context) {
     st.note(&format!("{} v{} 起動（ポート {}）", def.title, def.version, port));
 
     let browser = wants_browser(&st.args);
-    if browser || webview_missing() {
+    if browser || !webview_ok(def) {
         if !browser {
-            st.note("WebView2 が無いため、これまでの形（Chrome / Edge）で起動します");
+            st.note(&format!("WebView2 が無い・古いため、これまでの形（Chrome / Edge）で起動します（{:?}）", tauri::webview_version()));
         }
         // すでに動いていれば、エンジンが自分で画面を開いて終わる
         return engine::fallback_run(&st);
@@ -649,6 +663,7 @@ pub fn run(def: &'static AppDef, mut context: tauri::Context) {
                 });
                 return Ok(());
             }
+            st2.note("ウィンドウができました");
             build_tray(app, &st2)?;
             if st2.app.pin {
                 let (handle, s) = (app.handle().clone(), Arc::clone(&st2));
