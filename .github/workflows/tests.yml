@@ -38,3 +38,24 @@ jobs:
       - name: Rust（アップデートの入れ替え）
         working-directory: tests/update_rs
         run: cargo test
+
+  # （確認用・あとで消す）直す前のコードでは、Windows でこのテストが失敗することを見る
+  before:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - shell: bash
+        run: |
+          git checkout -q origin/main -- sw_nas_operator.py sw_nas_watch.py
+          cd tests
+          for t in test_pair.Pair.test_peer_starts_later test_got_marks.GotMarks.test_day_switch_keeps_marks test_failsafe.Failsafe.test_start_without_nas; do
+            if python -m unittest $t > out.txt 2>&1; then echo "直す前でも成功: $t"; else echo "直す前は失敗: $t"; grep -E "Error" out.txt | tail -2; fi
+          done
