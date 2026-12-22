@@ -1,5 +1,5 @@
-# Mac 版（.app）のビルドと起動確認。署名・公証した .dmg は runway（kajisho5/runway）の mac-notarize で作る。
-#   ・push（アプリ・Mac 版の部分を変えたとき）：署名なしでビルドし、macOS で起動・メニューバー・終了を確かめる
+# Mac 用（.app）のビルドと起動確認。署名・公証した .dmg は runway（kajisho5/runway）の mac-notarize で作る。
+#   ・push（アプリ・Mac 用の部分を変えたとき）：署名なしでビルドし、macOS で起動・メニューバー・終了を確かめる
 #   ・Actions → mac → Run workflow で「sign」をオン：確認のあと、3つのアプリをそれぞれ署名・公証して .dmg にする
 #     （runway の repos.txt に kajisho5/paddock があり、Secrets が配られていること）
 name: mac

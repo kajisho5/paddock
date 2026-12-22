@@ -1,4 +1,4 @@
-"""Mac 版に同梱する Python を用意する（macOS の GitHub Actions ランナーで実行）
+"""Mac 用に同梱する Python を用意する（macOS の GitHub Actions ランナーで実行）
 
   python3 mac/fetch_python.py <出力先フォルダ>
 
@@ -27,7 +27,7 @@ REMOVE = [
 ]
 
 
-# 決まった版を使う（毎回同じものを同梱する。更新するときはここを書き換える）
+# 決まったバージョンを使う（毎回同じものを同梱する。更新するときはここを書き換える）
 TAG = "20261021"
 PYVER = "3.13.17"
 

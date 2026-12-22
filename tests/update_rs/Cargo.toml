@@ -1,0 +1,11 @@
+# アップデートの入れ替え（tauri/gate/src/update.rs）だけを、窓の部品なしで確かめる
+[package]
+name = "update-test"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = "1"
+
+[workspace]

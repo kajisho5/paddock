@@ -1,0 +1,5 @@
+# Windows 用のバッチ：CRLF・Shift-JIS（CP932）・BOM なしのまま、どこから取り出しても変換しない
+*.bat -text
+# Mac・CI の起動用：LF のまま
+*.command text eol=lf
+*.sh text eol=lf

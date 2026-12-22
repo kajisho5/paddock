@@ -1,6 +1,7 @@
-# Tauri 版 GATE の起動確認（GitHub Actions の Windows で）
-#   起動・画面とのやりとり・常に最前面・開いた窓が前に出る・2回目の起動・窓を閉じても動く・終了
-param([Parameter(Mandatory = $true)][string]$Zip, [string]$Out = "smoke")
+# PADDOCK GATE（Tauri の窓）の起動確認（GitHub Actions の Windows で）
+#   起動・画面とのやりとり・常に最前面・開いた窓が前に出る・2回目の起動・窓を閉じても動く・終了・アップデートの入れ替え
+#   -Prev：いま配っているバージョンの zip（会場の PC に入っているもの）。そこからこのバージョンへの入れ替えも確かめる
+param([Parameter(Mandatory = $true)][string]$Zip, [string]$Out = "smoke", [string]$Prev = "", [string]$Ver = "")
 $ErrorActionPreference = "Continue"
 $fail = 0
 function Bad($m) { Write-Host "::error::$m"; $script:fail = 1 }
@@ -121,28 +122,93 @@ Copy-Item "$rt\shell.log", "$rt\last_run.log", "$rt\selftest.txt" $Out -ErrorAct
 # アップデートの入れ替え：エンジンが用意したもの（runtime_update）を、次の起動で入れ替えて起動し直す
 $env:PADDOCK_SELFTEST = ""
 $up = Join-Path $dir "runtime_update"
-$tmp = Join-Path $env:RUNNER_TEMP "upd_src"
-Remove-Item -Recurse -Force $tmp, $up -ErrorAction SilentlyContinue
-Expand-Archive $Zip $tmp
-New-Item -ItemType Directory -Force $up | Out-Null
-Move-Item (Join-Path $tmp "PADDOCK_GATE") (Join-Path $up "files")
-Set-Content (Join-Path $up "files\runtime\app\UPDATED.txt") "架空の新しいバージョン"
-Set-Content (Join-Path $up "ready.json") '{"version": "999.0.0"}'
+function WaitUi($n) {   # 窓と画面がつながるまで待つ（起動の途中で終了を頼むと、窓がエンジンを待ち続けて runtime をつかんだままになる）
+  for ($i = 0; $i -lt 60; $i++) { if (([regex]::Matches((Get-Content "$rt\shell.log" -Raw -Encoding utf8 -ErrorAction SilentlyContinue), "画面とつながりました")).Count -ge $n) { return }; Start-Sleep 1 }
+  Write-Host "（窓と画面がつながったのを確かめられません）"
+}
+function Connected {   # いちばん新しい起動のあとに、窓と画面がつながったか
+  $t = "" + (Get-Content "$rt\shell.log" -Raw -Encoding utf8 -ErrorAction SilentlyContinue)
+  return $t.LastIndexOf("画面とつながりました", [StringComparison]::Ordinal) -gt $t.LastIndexOf("起動（ポート", [StringComparison]::Ordinal)
+}
+function Stage($mark) {   # エンジンが用意したのと同じ置き方をする
+  $tmp = Join-Path $env:RUNNER_TEMP "upd_src"
+  Remove-Item -Recurse -Force $tmp, $up -ErrorAction SilentlyContinue
+  Expand-Archive $Zip $tmp
+  New-Item -ItemType Directory -Force $up | Out-Null
+  Move-Item (Join-Path $tmp "PADDOCK_GATE") (Join-Path $up "files")
+  Set-Content (Join-Path $up "files\runtime\app\$mark") "架空の新しいバージョン"
+  Set-Content (Join-Path $up "ready.json") '{"version": "999.0.0"}'
+}
+function Quit($when) {
+  $key = (Get-Content "$rt\shell.key" -Raw).Trim()
+  try { Invoke-WebRequest -UseBasicParsing -Method POST -Headers @{ "X-SW-Shell" = $key } -ContentType "application/json" -Body "{}" http://127.0.0.1:8797/api/shell/quit | Out-Null } catch { Bad "終了を頼めない（$when）: $_" }
+  for ($i = 0; $i -lt 30 -and ((Count "PADDOCK_GATE") + (Count "PADDOCK_GATE_core")) -gt 0; $i++) { Start-Sleep 1 }
+  if (((Count "PADDOCK_GATE") + (Count "PADDOCK_GATE_core")) -gt 0) { Bad "終わらない（$when）" }
+}
+Stage "UPDATED.txt"
 $dataBefore = Get-ChildItem $dir -Directory | Where-Object { $_.Name -like "*_data" } | ForEach-Object { $_.Name }
 Start-Process $exe | Out-Null
 $v = ""
 for ($i = 0; $i -lt 90 -and -not ($v -match "PADDOCK GATE"); $i++) { Start-Sleep 1; $v = Ping }
 if ($v -match "PADDOCK GATE") { Ok "入れ替えて起動し直した $v" } else { Bad "アップデートのあと起動しない" }
 if (Test-Path (Join-Path $rt "app\UPDATED.txt")) { Ok "runtime が新しいものに入れ替わった" } else { Bad "runtime が入れ替わっていない" }
-if (-not (Test-Path (Join-Path $dir "PADDOCK_GATE.exe.prev")) -and -not (Test-Path (Join-Path $dir "runtime_prev"))) { Ok "前の exe・runtime を片付けた" } else { Bad "前の exe・runtime が残っている" }
+# 画面まで出たのを確かめてから、前のものを片付ける
+for ($i = 0; $i -lt 60 -and ((Test-Path (Join-Path $dir "PADDOCK_GATE.exe.prev")) -or (Test-Path (Join-Path $dir "runtime_prev"))); $i++) { Start-Sleep 1 }
+if (-not (Test-Path (Join-Path $dir "PADDOCK_GATE.exe.prev")) -and -not (Test-Path (Join-Path $dir "runtime_prev"))) { Ok "動いたのを確かめて、前の exe・runtime を片付けた（$i 秒）" } else { Bad "前の exe・runtime が残っている" }
 if (-not (Test-Path $up)) { Ok "用意したものを片付けた" } else { Bad "runtime_update が残っている" }
 if (Test-Path (Join-Path $rt "shell.json")) { Ok "最前面の設定を引き継いだ" } else { Write-Host "（shell.json は元から無し）" }
 $dataAfter = Get-ChildItem $dir -Directory | Where-Object { $_.Name -like "*_data" } | ForEach-Object { $_.Name }
 if ("$dataBefore" -eq "$dataAfter" -and "$dataAfter") { Ok "設定・記録のフォルダはそのまま（$dataAfter）" } else { Bad "設定・記録のフォルダが変わった（$dataBefore → $dataAfter）" }
 if ((Get-Content "$rt\shell.log" -Raw) -match "\[update\].*入れ替えました") { Ok "入れ替えの記録がある" } else { Bad "入れ替えの記録が無い" }
 if ((Count "PADDOCK_GATE") -eq 1) { Ok "入れ替えのあとも窓は1つ" } else { Bad "入れ替えのあと窓が $(Count 'PADDOCK_GATE') 個" }
-$key = (Get-Content "$rt\shell.key" -Raw).Trim()
-try { Invoke-WebRequest -UseBasicParsing -Method POST -Headers @{ "X-SW-Shell" = $key } -ContentType "application/json" -Body "{}" http://127.0.0.1:8797/api/shell/quit | Out-Null } catch { Bad "終了を頼めない（入れ替えのあと）: $_" }
-for ($i = 0; $i -lt 30 -and ((Count "PADDOCK_GATE") + (Count "PADDOCK_GATE_core")) -gt 0; $i++) { Start-Sleep 1 }
+Quit "入れ替えのあと"
 Copy-Item "$rt\shell.log" (Join-Path $Out "shell_after_update.log") -ErrorAction SilentlyContinue
+
+# 動かない新しいバージョンに入れ替わったとき：前のバージョンに自動で戻る
+Stage "BROKEN.txt"
+Set-Content (Join-Path $up "files\runtime\app\sw_nas_operator.pyc") "こわれたファイル"
+Start-Process $exe | Out-Null
+$v = ""
+for ($i = 0; $i -lt 150 -and -not ($v -match "PADDOCK GATE"); $i++) { Start-Sleep 1; $v = Ping }
+if ($v -match "PADDOCK GATE") { Ok "動かないバージョンから戻って起動した（$i 秒）" } else { Bad "動かないバージョンに入れ替わったまま起動しない" }
+if ((Test-Path (Join-Path $rt "app\UPDATED.txt")) -and -not (Test-Path (Join-Path $rt "app\BROKEN.txt"))) { Ok "runtime が前のものに戻った" } else { Bad "runtime が前のものに戻っていない" }
+if ((Get-Content "$rt\update_failed.txt" -Raw -Encoding utf8 -ErrorAction SilentlyContinue) -match "前のバージョンに戻しました") { Ok "戻した理由の記録がある" } else { Bad "戻した理由の記録が無い" }
+if (Test-Path "$rt\update_skip.json") { Ok "同じバージョンを自動で入れ直さない" } else { Bad "update_skip.json が無い" }
+if ((Count "PADDOCK_GATE") -eq 1) { Ok "戻したあとも窓は1つ" } else { Bad "戻したあと窓が $(Count 'PADDOCK_GATE') 個" }
+for ($i = 0; $i -lt 60 -and -not (Connected); $i++) { Start-Sleep 1 }
+if (Connected) { Ok "戻したあと、窓に画面が出た" } else { Bad "戻したあと、窓に画面が出ない" }
+Start-Sleep 2      # 描き終わってから撮る
+Shot "4-rollback"
+Quit "戻したあと"
+Copy-Item "$rt\shell.log" (Join-Path $Out "shell_after_rollback.log") -ErrorAction SilentlyContinue
+
+# いま配っているバージョンから、このバージョンへ（会場の PC で実際に起きる入れ替え。入れ替えるのは前のバージョンの exe）
+if ($Prev) {
+  $dst = Join-Path $env:RUNNER_TEMP "配布中のバージョン"
+  Remove-Item -Recurse -Force $dst -ErrorAction SilentlyContinue
+  Expand-Archive $Prev $dst
+  $dir = Join-Path $dst "PADDOCK_GATE"; $exe = Join-Path $dir "PADDOCK_GATE.exe"; $rt = Join-Path $dir "runtime"; $up = Join-Path $dir "runtime_update"
+  New-Item -ItemType Directory -Force (Join-Path $dir "sw_nas_operator_data") | Out-Null
+  Set-Content (Join-Path $dir "sw_nas_operator_data\update.json") '{"auto": false}'     # 本物のアップデートと重ならないように
+  Set-Content (Join-Path $dir "sw_nas_operator_data\open_settings.json") '{"enabled": true, "dbl": "show", "multi": "folder"}' # 架空の設定（引き継がれるか）
+  Start-Process $exe | Out-Null
+  $v = ""
+  for ($i = 0; $i -lt 90 -and -not ($v -match "PADDOCK GATE"); $i++) { Start-Sleep 1; $v = Ping }
+  Write-Host "配布中のバージョン: $v"
+  WaitUi 1
+  Quit "配布中のバージョン"
+  Stage "FROM_RELEASE.txt"
+  Start-Process $exe | Out-Null
+  $v = ""
+  for ($i = 0; $i -lt 120 -and -not ($v -match [regex]::Escape("`"$Ver`"")); $i++) { Start-Sleep 1; $v = Ping }
+  if ($v -match [regex]::Escape("`"$Ver`"")) { Ok "配布中のバージョンから入れ替わった $v（$i 秒）" } else { Bad "配布中のバージョンから入れ替わらない（$v）" }
+  for ($i = 0; $i -lt 60 -and ((Test-Path "$exe.prev") -or (Test-Path (Join-Path $dir "runtime_prev"))); $i++) { Start-Sleep 1 }
+  if (-not (Test-Path "$exe.prev") -and -not (Test-Path (Join-Path $dir "runtime_prev"))) { Ok "画面が出たのを確かめて片付けた（$i 秒）" } else { Bad "前の exe・runtime が残っている" }
+  if ((Get-Content (Join-Path $dir "sw_nas_operator_data\open_settings.json") -Raw) -match '"multi":\s*"folder"') { Ok "設定を引き継いだ" } else { Bad "設定が変わった" }
+  if ((Count "PADDOCK_GATE") -eq 1) { Ok "窓は1つ" } else { Bad "窓が $(Count 'PADDOCK_GATE') 個" }
+  WaitUi 2
+  Shot "5-from-release"
+  Quit "配布中のバージョンからの入れ替えのあと"
+  Copy-Item "$rt\shell.log" (Join-Path $Out "shell_from_release.log") -ErrorAction SilentlyContinue
+}
 exit $fail

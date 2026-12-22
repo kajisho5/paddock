@@ -1,0 +1,40 @@
+# 不具合の再発を防ぐテスト（会場取得の目印・バックアップPCとの連携・NAS が落ちたとき・受付の差し替え・アップデートの入れ替え）
+#   Windows でも動かす：NAS・ファイルの置き換え・通信のエラーの出方が Windows で違うため
+name: tests
+
+on:
+  push:
+    paths:
+      - "sw_nas_*.py"
+      - "tests/**"
+      - "tauri/gate/src/update.rs"
+      - ".github/workflows/tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Python（コピー・目印・連携・保存）
+        run: python -m unittest discover -s tests -v
+      - name: Rust（アップデートの入れ替え）
+        working-directory: tests/update_rs
+        run: cargo test

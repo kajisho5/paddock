@@ -7,6 +7,8 @@ import { copyText, nfc } from "../lib/util";
 import { OPON, store, toast } from "../store";
 import { Icon } from "../components/Icons";
 import { netOpen } from "./Net";
+import { usePoll } from "../lib/poll";
+import { apart, edited } from "../lib/unsaved";
 
 export const opReady = () => OPON();
 export let OP_DEST = "";   // コピー先の初期値（デスクトップ\講演資料）
@@ -24,8 +26,7 @@ export function opPrepare(c: Config, defDest = "") {
 /* アップデート：新しいバージョンを裏で取ってきて、次の起動（または［終了して入れ替える］）で入れ替える */
 function UpdateSettings() {
   const [u, setU] = useState<any>(null); const [busy, setBusy] = useState(false);
-  const load = () => api<any>("/api/op/update").then(setU).catch(() => {});
-  useEffect(() => { load(); const t = window.setInterval(load, 3000); return () => clearInterval(t); }, []);
+  usePoll(() => api<any>("/api/op/update", undefined, { ms: 8000 }).then(setU), 3000);
   if (!u) return null;
   const post = async (b: any) => { setBusy(true); try { setU(await api<any>("/api/op/update", b)); } catch (e: any) { toast(e.message, 7000); } setBusy(false); };
   const apply = async () => {
@@ -35,7 +36,7 @@ function UpdateSettings() {
   };
   const st: Record<string, string> = { idle: "まだ確かめていません", checking: "確かめています…", downloading: `新しいバージョン v${u.latest} を取ってきています（${u.pct}%）`,
     ready: `v${u.ready} の用意ができました。次に PADDOCK GATE を起動したときに入れ替わります`, latest: "いまのバージョンが最新です", error: u.msg || "確かめられませんでした" };
-  return <><h3>アップデート</h3>
+  return <div {...apart}><h3>アップデート</h3>
     <p className="hint" style={{ margin: "0 0 8px" }}>インターネットにつながっているとき、新しいバージョンを裏で取ってきて用意します。<b>入れ替えは次に起動したとき</b>（または下の［終了して入れ替える］を押したとき）だけで、発表中に勝手に止まったり入れ替わったりはしません。設定・記録はそのまま引き継ぎます。NAS には何もしません。</p>
     <div className="grid2" id="updSet">
       <span>いまのバージョン</span><span>v{u.cur}</span>
@@ -44,16 +45,26 @@ function UpdateSettings() {
       <span /><span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button id="updCheck" disabled={busy || !u.able || u.state === "checking" || u.state === "downloading"} onClick={() => post({ check: true })}>今すぐ確かめる</button>
         {u.ready && <button className="pri" id="updApply" onClick={apply}>終了して v{u.ready} に入れ替える…</button>}</span>
-    </div></>;
+    </div></div>;
 }
 
+/* バックアップPCとの連携：まだ保存していない変更（下の［保存］でもいっしょに保存する） */
+let pairDraft: { enabled: boolean; peer: string; code?: string } | null = null;
+export async function pairSettingsSave() {
+  if (!pairDraft) return;
+  await api("/api/op/pair", pairDraft); pairDraft = null;
+}
+export const pairUnsaved = () => !!pairDraft;
 /* メインPCとバックアップPCで「発表中・発表済み」をそろえる */
 function PairSettings() {
   /* p＝いまの状態（数秒ごとに読み直す）、f＝入力中の値（読み直しで上書きしない。保存したときだけ入れ替える） */
   const [p, setP] = useState<any>(null); const [f, setF] = useState<{ enabled: boolean; peer: string } | null>(null);
   const [code, setCode] = useState(""); const [busy, setBusy] = useState("");
-  const load = () => api<any>("/api/op/pair").then((j) => { setP(j); setF((x) => x || { enabled: !!j.enabled, peer: j.peer || "" }); }).catch(() => {});
-  useEffect(() => { load(); const t = window.setInterval(load, 4000); return () => clearInterval(t); }, []);
+  const load = () => api<any>("/api/op/pair", undefined, { ms: 8000 }).then((j) => { setP(j); setF((x) => x || { enabled: !!j.enabled, peer: j.peer || "" }); }).catch(() => {});
+  usePoll(load, 4000);
+  const dirty = !!p && !!f && (f.enabled !== !!p.enabled || f.peer.trim() !== (p.peer || "") || !!code);
+  useEffect(() => { pairDraft = dirty && f ? { enabled: f.enabled, peer: f.peer, code: code || undefined } : null; });
+  useEffect(() => () => { pairDraft = null; }, []);
   if (!p || !f) return null;
   const save = async (over: any = {}) => {
     setBusy("save");
@@ -63,17 +74,17 @@ function PairSettings() {
   };
   const fw = async () => { setBusy("fw"); try { setP(await api<any>("/api/op/pair/fw", {})); toast("ファイアウォールの許可を追加しました"); } catch (e: any) { toast(e.message, 8000); } setBusy(""); };
   const ok = p.last_rx && Date.now() / 1000 - p.last_rx < 15;
-  return <><h3>バックアップPCと発表中をそろえる</h3>
+  return <div {...apart}><h3>バックアップPCと発表中をそろえる</h3>
     <p className="hint" style={{ margin: "0 0 8px" }}>メインPCとバックアップPCの両方で設定すると、片方で［次の人へ］や「発表中にする」をしたとき、もう片方も同じ人になります。送るのは「どの演者を発表中・発表済みにしたか」だけです（NAS には触りません）。2台とも同じ会場・同じ合言葉にしてください。</p>
     <div className="grid2" id="pairSet">
-      <span>そろえる</span><span><label className="lbl"><input type="checkbox" id="pairOn" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />このPCで使う</label>{f.enabled !== !!p.enabled && <span className="hint">　［連携を保存］で反映します</span>}</span>
+      <span>そろえる</span><span><label className="lbl"><input type="checkbox" id="pairOn" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />このPCで使う</label>{dirty && <span className="hint">　まだ保存していません（［連携を保存］か、下の［保存］で反映します）</span>}</span>
       <span>相手のPC</span><span><input type="text" id="pairPeer" value={f.peer} placeholder="BACKUP-PC または 192.168.0.12" onChange={(e) => setF({ ...f, peer: e.target.value })} /> <span className="hint">このPCは「{p.me}」</span></span>
       <span>合言葉</span><span><input type="text" id="pairCode" value={code} placeholder={p.code_set ? "（設定済み。変えるときだけ入れる）" : "6文字以上。2台で同じもの"} onChange={(e) => setCode(e.target.value)} /></span>
       <span /><span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button className="pri" id="pairSave" disabled={!!busy} onClick={() => save()}>連携を保存</button>
         {store.S?.os === "win" && <button id="pairFw" disabled={!!busy} onClick={fw} title="相手のPCからの知らせを受け付けるよう、Windows ファイアウォールに許可を足します（管理者の確認が出ます。1回だけ）">ファイアウォールの許可を追加…</button>}</span>
       <span>状態</span><span id="pairSt" className={ok ? "" : "dim"}>{!p.enabled ? "使っていません" : ok ? "連携中（" + p.rx_from + " から届いています）" : "相手のPCから届いていません" + (p.err ? "：" + p.err : "（相手のPCでも設定し、両方でファイアウォールの許可を追加してください）")}{p.fw === "ok" ? "　· ファイアウォール許可済み" : ""}</span>
-    </div></>;
+    </div></div>;
 }
 
 /* Stream Deck・Companion から操作するときのURL（このPCの中だけ） */
@@ -166,8 +177,8 @@ export function OpSection({ c, up, part }: { c: Config; up: () => void; part: "v
     <p className="hint">コピーの決まり（安全のため）<br />
       ・コピー先には、会場より下（セッション／演者フォルダ）を同じ構成で作ります。<br />
       ・<b>NASには一切書き込みません</b>（読むだけ）。受信中の演者フォルダはコピーせず、NAS上で開かれているファイルにも触れません。<br />
-      ・コピー先で<b>開かれているファイル（発表中など）は上書きしません</b>。閉じられてから新しい版に差し替えます。<br />
-      ・差し替えた旧版はコピー先の「_差し替え前」フォルダに残します。<b>コピー先のファイルを消すことはありません</b>（NAS側で消えても残します）。<br />
+      ・コピー先で<b>開かれているファイル（発表中など）は上書きしません</b>。閉じられてから新しいバージョンに差し替えます。<br />
+      ・差し替える前のバージョンは、コピー先の「_差し替え前」フォルダに残します。<b>コピー先のファイルを消すことはありません</b>（NAS側で消えても残します）。<br />
       ・コピー先で編集したファイルは、NAS側が更新されない限り上書きしません。</p>
     <UpdateSettings />
     <PairSettings />
@@ -180,12 +191,12 @@ export function OpSection({ c, up, part }: { c: Config; up: () => void; part: "v
       <div id="dlist">{op.dests.map((d, i) => <div className="drow" key={i} data-i={i}>
         <input type="text" data-k="label" value={d.label} placeholder="名前（例: メイン）" onChange={(e) => { d.label = e.target.value; up(); }} />
         <input type="text" data-k="path" className="pth mono" value={d.path} placeholder={i === 0 ? "デスクトップ\\講演資料" : "D:\\講演資料  /  \\\\別のPC\\共有\\講演資料"} onChange={(e) => { d.path = e.target.value; up(); }} />
-        <button className="ghost" onClick={async () => { try { const j: any = await api("/api/pick", { dest: true }); if (j.path) { d.path = j.path; up(); } } catch (e: any) { toast(e.message, 5000); } }}>参照…</button>
+        <button className="ghost" onClick={async () => { try { const j: any = await api("/api/pick", { dest: true }); if (j.path) { d.path = j.path; edited(); up(); } } catch (e: any) { toast(e.message, 5000); } }}>参照…</button>
         <label><input type="checkbox" data-k="enabled" checked={d.enabled} onChange={(e) => { d.enabled = e.target.checked; up(); }} />有効</label>
-        <button className="ghost danger" onClick={() => { op.dests.splice(i, 1); up(); }}>削除</button></div>)}</div>
+        <button className="ghost danger" onClick={() => { op.dests.splice(i, 1); edited(); up(); }}>削除</button></div>)}</div>
       <p className="hint" style={{ marginTop: 0 }}>
-        {op.dests.length < 4 && <button className="ghost" id="bDAdd" onClick={() => { op.dests.push({ label: "", path: "", enabled: true }); up(); }}><Icon n="plus" />コピー先を追加（USBなど）</button>}
-        {OP_DEST && main && main.path !== OP_DEST && <button className="ghost" id="bDDef" onClick={() => { main.path = OP_DEST; up(); }}>デスクトップ\講演資料に戻す</button>}
+        {op.dests.length < 4 && <button className="ghost" id="bDAdd" onClick={() => { op.dests.push({ label: "", path: "", enabled: true }); edited(); up(); }}><Icon n="plus" />コピー先を追加（USBなど）</button>}
+        {OP_DEST && main && main.path !== OP_DEST && <button className="ghost" id="bDDef" onClick={() => { main.path = OP_DEST; edited(); up(); }}>デスクトップ\講演資料に戻す</button>}
         <button className="ghost" id="bNetCfg" onClick={() => netOpen()}><Icon n="net" />別のPCへコピーするとき（接続・共有）…</button></p>
     </>;
   }
@@ -212,9 +223,9 @@ export function OpSection({ c, up, part }: { c: Config; up: () => void; part: "v
             return <tr key={i} data-i={i}><td><select data-k="f" value={f} onChange={(e) => setDayFolder(i, e.target.value)}><option value="">（選ぶ）</option>{fo.map((x) => <option key={x} value={x}>{nfc(x)}</option>)}</select></td>
               <td><select data-k="v" value={v} onChange={(e) => setDayVenue(i, e.target.value)}><option value="">（選ぶ）</option>{vo.map((x) => <option key={x} value={x}>{nfc(x)}{Array.isArray(sub) && !sub.includes(x) ? "（現在見つかりません）" : ""}</option>)}
                 {sub && !Array.isArray(sub) && <option disabled>{sub.err}</option>}</select></td>
-              <td><button className="ghost danger" onClick={() => { days.splice(i, 1); up(); }}>削除</button></td></tr>;
+              <td><button className="ghost danger" onClick={() => { days.splice(i, 1); edited(); up(); }}>削除</button></td></tr>;
           })}</tbody></table>}</div>
-          <p className="hint" style={{ margin: "6px 0 0" }}><button className="ghost" id="bDayAdd" onClick={() => { op.days = [...days, { label: "", venue: "" }]; up(); }}><Icon n="plus" />日を追加</button>　1つの日で会場を選ぶと、ほかの日にも同じ名前の会場があれば自動で入ります。</p>
+          <p className="hint" style={{ margin: "6px 0 0" }}><button className="ghost" id="bDayAdd" onClick={() => { op.days = [...days, { label: "", venue: "" }]; edited(); up(); }}><Icon n="plus" />日を追加</button>　1つの日で会場を選ぶと、ほかの日にも同じ名前の会場があれば自動で入ります。</p>
           <p className="hint" style={{ margin: "8px 0 0" }}><label><input type="checkbox" id="opDayDir" checked={op.day_dir !== false} onChange={(e) => { op.day_dir = e.target.checked; up(); }} />コピー先に日のフォルダ（DAY1 など）を作って分ける</label>（おすすめ）</p></span>
         <span>いまの日</span><span><select id="opDay" value={op.day || ""} onChange={(e) => { op.day = e.target.value; up(); }}>{days.filter((d) => d.label).map((d) => <option key={d.label} value={d.label}>{d.label}</option>)}</select><span className="hint">　メイン画面の左上の DAY タブからも切り替えられます</span></span>
       </>}

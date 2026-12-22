@@ -73,6 +73,7 @@ function FolderBody() {
       {memo.map((m, i) => m.more ? <div key={i} className="memo-more">ほか {m.more}個の .txt（表示を省略）</div>
         : <div key={i} className="memo"><div className="mh"><b>{nfc(m.p)}</b><span>{m.m ? dtm(m.m) : ""}</span></div>
           {m.pending ? <div className="mb dim">受信中（受け取りが終わると表示します）</div>
+            : m.slow ? <div className="mb dim">読み込み中（NASの返事を待っています）</div>
             : m.error != null ? <div className="mb dim">読めませんでした：{m.error}</div>
               : <><pre className="mb">{m.text || <span className="dim">（空のファイル）</span>}</pre>{m.trunc && <div className="mb dim">長いため途中まで表示しています</div>}</>}</div>)}</div>}
     {fd.length > 0 && <div className="sec"><h3>コピー先<small>受信が完了したら自動でコピーします（NASには書き込みません）</small></h3><div className="evlist">
@@ -87,7 +88,7 @@ function FolderBody() {
     {F.events.length > 0 && <div className="sec"><h3>最近の変更</h3><div className="evlist">{F.events.slice(0, 8).map((e) => {
       const items = (e.items || []).slice(0, 30);
       return <div key={e.id} className={cx("evc", e.u && "u")}><div className="top"><KindPill k={e.kind} />{e.repl ? <span className="kind k-repl">差し替え {e.repl}回目</span> : null}
-        <span className="t">{dtm(e.ts)} ({ago(e.ts)})</span>{e.while_stopped && <span className="ws">停止中の変更</span>}<span style={{ fontSize: 12 }}>{e.summary}</span></div>
+        <span className="t">{dtm(e.ts)} ({ago(e.ts)})</span>{e.while_stopped && <span className="ws" title="見ていないあいだ（アプリを止めていた・ほかの日を見ていたとき）に起きた変更">不在中の変更</span>}<span style={{ fontSize: 12 }}>{e.summary}</span></div>
         {(items.length > 0 || (e.n_items || 0) > 30) && <ul>{items.map((it, i) => {
           const o = OPS[it.op] || ["", "", ""];
           const sz = it.op === "mod" && it.old_size != null ? `${fmtSize(it.old_size)} → ${fmtSize(it.size)}` : it.size != null ? fmtSize(it.size) : "";

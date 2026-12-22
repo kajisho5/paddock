@@ -1,4 +1,4 @@
-"""配布用ビルド：ソースを含めない保護版の zip を作る（SEVENTHWELL 社内用スクリプト）
+"""配布用ビルド：ソースを含めない保護した zip を作る（SEVENTHWELL 社内用スクリプト）
 
   python3 build_protected.py <embeddable-python.zip> <出力先フォルダ>
 

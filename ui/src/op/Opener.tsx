@@ -9,6 +9,7 @@ import { CPL } from "../components/Bits";
 import { Icon } from "../components/Icons";
 import { cx } from "../lib/util";
 import { Modal } from "../components/Modal";
+import { edited } from "../lib/unsaved";
 
 export interface OpenCfg { enabled: boolean; dest: string; dbl: "file" | "show" | "folder"; multi: "newest" | "folder"; got?: boolean; got_src?: string; got_auto?: boolean; got_when?: "copy" | "recv"; enter?: "file" | "show" | "now" }
 export const OPEN: { settings: OpenCfg; dest: { id: string; label: string } | null } = { settings: { enabled: true, dest: "", dbl: "file", multi: "newest" }, dest: null };
@@ -17,7 +18,7 @@ export function openLoad() { return api<any>("/api/op/open/settings").then((j) =
 export async function opOpen(root: string, group: string, rel: string, how: "file" | "show" | "folder"): Promise<boolean> {
   if (!store.S?.local) { toast("開くのは、このアプリを動かしているPCでのみできます", 4000); return false; }
   try {
-    await shellBeforeOpen();   // Tauri 版：常に最前面を外して、開いた窓を前に出せるように
+    await shellBeforeOpen();   // Tauri の窓：常に最前面を外して、開いた窓を前に出せるように
     const j: any = await api("/api/op/open", { root, group, rel: rel || "", how });
     toast((j.what === "folder" ? "フォルダを開いています（" + j.dest + "）" : j.what === "show" ? "スライドショーで開いています: " + j.name + "（" + j.dest + "）" : "開いています: " + j.name + "（" + j.dest + "）") + (j.msg ? "\n" + j.msg : ""), j.msg ? 7000 : 3000);
     return true;
@@ -98,13 +99,13 @@ function GotSrc({ v, set }: { v: string; set: (v: string) => void }) {
     catch (e: any) { setChk({ ok: false, msg: e.message, img: false, n: Date.now() }); }
   };
   const pick = async () => {
-    try { const j: any = await api("/api/pick", { file: "image" }); if (j.path) { set(j.path); check(j.path); } }
+    try { const j: any = await api("/api/pick", { file: "image" }); if (j.path) { set(j.path); check(j.path); edited(); } }
     catch (e: any) { toast(e.message, 5000); }
   };
   return <span className="gotsrc">
     <span className="row"><input type="text" id="ooGotSrc" placeholder="空のとき：04_会場取得.jpg（同梱）" value={v} onChange={(e) => { set(e.target.value); setChk(null); }} onBlur={() => { const t = v.trim().replace(/^["'“”]+|["'“”]+$/g, "").trim(); if (t !== v) set(t); check(t); }} />
       <button className="ghost" id="ooGotPick" onClick={pick}>画像を選ぶ…</button>
-      {v && <button className="ghost" id="ooGotReset" onClick={() => { set(""); check(""); }}>同梱に戻す</button>}
+      {v && <button className="ghost" id="ooGotReset" onClick={() => { set(""); check(""); edited(); }}>同梱に戻す</button>}
       {!chk && <button className="ghost" id="ooGotTry" onClick={() => check(v)}>見本を見る</button>}</span>
     {chk && <span className={cx("gotchk", chk.ok ? "ok" : "ng")} id="ooGotChk">
       {chk.ok && chk.img && <img src={"/api/op/got/img?p=" + encodeURIComponent(v) + "&t=" + chk.n} alt="置く目印画像の見本" />}
@@ -128,7 +129,7 @@ export function OpenSettings({ c }: { c: Config }) {
         <label><input type="radio" name="ooEnter" value="show" checked={st.enter === "show"} onChange={() => set({ enter: "show" })} />選んでいる演者の発表ファイルをスライドショーで開く</label>
         <label><input type="radio" name="ooEnter" value="now" checked={st.enter === "now"} onChange={() => set({ enter: "now" })} />選んでいる演者を発表中にする（Shift＋Enter はいつでも発表中にする）</label></span>
       <span>発表ファイルが2つ以上あるとき</span><span className="checks col">
-        <label><input type="radio" name="ooMulti" value="newest" checked={st.multi !== "folder"} onChange={() => set({ multi: "newest" })} />後から入ったほうを開く（差し替え版が後から届いたとき用。どちらか決められないときはフォルダ）</label>
+        <label><input type="radio" name="ooMulti" value="newest" checked={st.multi !== "folder"} onChange={() => set({ multi: "newest" })} />後から入ったほうを開く（差し替えが後から届いたとき用。どちらか決められないときはフォルダ）</label>
         <label><input type="radio" name="ooMulti" value="folder" checked={st.multi === "folder"} onChange={() => set({ multi: "folder" })} />フォルダを開く（どれを使うか目で選ぶ）</label></span>
     </div>
     <h3 style={{ marginTop: 18 }}>会場取得のチェック</h3>

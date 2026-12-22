@@ -1,4 +1,4 @@
-// PADDOCK GATE（Tauri 版の窓）
+// PADDOCK GATE（Tauri の窓）
 //
 // 中身（コピー・目印・PowerPoint 操作など）はこれまでどおり Python のエンジン（runtime\app\sw_nas_operator.pyc）。
 // この窓がエンジンを起動し、その画面（http://127.0.0.1:<ポート>/）を表示する。
@@ -17,6 +17,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+mod update;
+use update::{vt, Upd};
 
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -94,6 +97,15 @@ fn exe_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// アップデートの入れ替え（開発・試験用に別のフォルダを使っているときは無し）
+fn updater(dir: &Path) -> Option<Upd> {
+    if dev_env("PADDOCK_DIR").is_some() {
+        return None;
+    }
+    let name = std::env::current_exe().ok()?.file_name()?.to_owned();
+    Some(Upd::new(dir, name, VERSION))
+}
+
 // ---------------------------------------------------------------- エンジンとのやりとり（このPCの中だけ・素の HTTP）
 fn http(port: u16, method: &str, path: &str, headers: &[(&str, &str)], timeout: Duration) -> Option<(u16, String)> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -123,7 +135,7 @@ fn ping(port: u16) -> bool {
     ping_version(port).is_some()
 }
 
-/// 応えたエンジンの版
+/// 応えたエンジンのバージョン
 fn ping_version(port: u16) -> Option<String> {
     match http(port, "GET", "/api/ping", &[], Duration::from_millis(1500)) {
         Some((200, body)) if body.contains(APP) => Some(
@@ -136,12 +148,7 @@ fn ping_version(port: u16) -> Option<String> {
     }
 }
 
-/// 版の比べ方（1.12.0 → [1, 12, 0]）
-fn vt(v: &str) -> Vec<u32> {
-    v.split('.').map(|x| x.parse().unwrap_or(0)).collect()
-}
-
-/// 応えたエンジンを起動したプロセス（前の版の窓・ランチャー）
+/// 応えたエンジンを起動したプロセス（前のバージョンの窓・ランチャー）
 fn ping_ppid(port: u16) -> u32 {
     match http(port, "GET", "/api/ping", &[], Duration::from_millis(1500)) {
         Some((200, body)) => serde_json::from_str::<serde_json::Value>(&body)
@@ -592,6 +599,26 @@ fn do_quit(app: AppHandle) {
 }
 
 // ---------------------------------------------------------------- エンジンを見守る
+/// エンジンを起動できなかった・止まった。入れ替えたばかりなら、前のバージョンに戻して起動し直す
+fn engine_failed(app: &AppHandle, msg: String) {
+    if let Some(st) = app.try_state::<Arc<Shared>>() {
+        if let Some(u) = updater(&st.dir).filter(|u| u.pending() && !u.asked()) {
+            st.note("アップデート：新しいバージョンのエンジンが起動できないため、前のバージョンに戻します");
+            if let Some(mut c) = st.child.lock().unwrap().take() {
+                let _ = c.kill(); // 応えないまま動いているエンジン（runtime の中のファイルを使っていると戻せない）
+                let _ = c.wait();
+            }
+            let why = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+            u.ask_roll_back(&why.chars().take(300).collect::<String>());
+            if u.relaunch() {
+                app.exit(0);
+                return;
+            }
+        }
+    }
+    fail(app, msg);
+}
+
 fn fail(app: &AppHandle, msg: String) {
     let app2 = app.clone();
     if let Some(st) = app.try_state::<Arc<Shared>>() {
@@ -604,7 +631,7 @@ fn fail(app: &AppHandle, msg: String) {
 }
 
 fn start_and_watch(app: AppHandle, st: Arc<Shared>) {
-    // 1. エンジンを起動して、応えるまで待つ（同じ版がもう動いていれば、それにつなぐ）
+    // 1. エンジンを起動して、応えるまで待つ（同じバージョンがもう動いていれば、それにつなぐ）
     let mut logp = st.runtime().join("last_run.log");
     let mut spawned = false;
     if !ping(st.port) && port_busy(st.port) {
@@ -623,13 +650,13 @@ fn start_and_watch(app: AppHandle, st: Arc<Shared>) {
     match ping_version(st.port) {
         Some(v) if v == VERSION => st.note("エンジンはもう動いています（つなぎます）"),
         _ => match spawn_engine(&st, false) {
-            // 版の違うエンジンが動いていれば、新しいエンジンが入れ替える
+            // バージョンの違うエンジンが動いていれば、新しいエンジンが入れ替える
             Ok((c, lp)) => {
                 logp = lp;
                 *st.child.lock().unwrap() = Some(c);
                 spawned = true;
             }
-            Err(e) => return fail(&app, e),
+            Err(e) => return engine_failed(&app, e),
         },
     }
     let t0 = Instant::now();
@@ -648,20 +675,21 @@ fn start_and_watch(app: AppHandle, st: Arc<Shared>) {
         if let Some(code) = exited {
             if !code.success() {
                 thread::sleep(Duration::from_millis(300));
-                return fail(&app, format!("（終了コード {:?}）\n\n{}\n\n記録: {}", code.code(), log_tail(&logp), logp.display()));
+                return engine_failed(&app, format!("（終了コード {:?}）\n\n{}\n\n記録: {}", code.code(), log_tail(&logp), logp.display()));
             }
-            spawned = false; // 0 で終わった：同じ版がもう動いている（それにつなぐ）
+            spawned = false; // 0 で終わった：同じバージョンがもう動いている（それにつなぐ）
         }
         if t0.elapsed() > Duration::from_secs(120) {
-            return fail(&app, format!("エンジンが応えません（ポート {}）。\n\n{}\n\n記録: {}", st.port, log_tail(&logp), logp.display()));
+            return engine_failed(&app, format!("エンジンが応えません（ポート {}）。\n\n{}\n\n記録: {}", st.port, log_tail(&logp), logp.display()));
         }
         thread::sleep(Duration::from_millis(250));
     }
     st.note(if spawned { "エンジンが起動しました" } else { "エンジンにつながりました" });
     navigate(&app, &st);
+    confirm_update(&st);
 
     // 2. 見守る
-    //   止まったとき：きちんと終わった（鍵のファイルが消えている：画面の［終了］・新しい版への入れ替え）ならこの窓も閉じる。
+    //   止まったとき：きちんと終わった（鍵のファイルが消えている：画面の［終了］・新しいバージョンへの入れ替え）ならこの窓も閉じる。
     //   鍵が残ったまま止まった（異常終了）なら起動し直す。応えないがポートは使っている（重い処理の最中）なら待つ
     let mut misses = 0u32;
     let mut up_since = Instant::now();
@@ -715,9 +743,9 @@ fn start_and_watch(app: AppHandle, st: Arc<Shared>) {
             if up.join("relaunch").is_file() && up.join("ready.json").is_file() {
                 let _ = fs::remove_file(up.join("relaunch"));
                 st.note("アップデート：起動し直して入れ替えます");
-                let name = std::env::current_exe().ok().and_then(|p| p.file_name().map(|n| n.to_owned()));
-                let name = name.unwrap_or_else(|| "PADDOCK_GATE.exe".into());
-                relaunch_self(&st.dir, &name); // 新しい窓は、この窓が閉じてから入れ替えて始まる
+                if let Some(u) = updater(&st.dir) {
+                    u.relaunch(); // 新しい窓は、この窓が閉じてから入れ替えて始まる
+                }
             }
             app.exit(0);
             return;
@@ -726,7 +754,7 @@ fn start_and_watch(app: AppHandle, st: Arc<Shared>) {
         let n = st.restarts.fetch_add(1, Ordering::SeqCst) + 1;
         st.note(&format!("エンジンが止まったため起動し直します（{} 回目）", n));
         if n > 10 {
-            return fail(&app, format!("エンジンが何度も止まりました。\n\n{}\n\n記録: {}", log_tail(&logp), logp.display()));
+            return engine_failed(&app, format!("エンジンが何度も止まりました。\n\n{}\n\n記録: {}", log_tail(&logp), logp.display()));
         }
         match spawn_engine(&st, false) {
             Ok((c, lp)) => {
@@ -747,6 +775,28 @@ fn start_and_watch(app: AppHandle, st: Arc<Shared>) {
             need_nav = true; // 応えたら開き直す
         }
     }
+}
+
+/// アップデートで入れ替えたあと：画面まで出たのを確かめてから、前の exe・runtime を片付ける
+fn confirm_update(st: &Arc<Shared>) {
+    let st = Arc::clone(st);
+    if !updater(&st.dir).map(|u| u.pending()).unwrap_or(false) {
+        return;
+    }
+    thread::spawn(move || {
+        let t0 = Instant::now();
+        while !st.ipc_seen.load(Ordering::SeqCst) {
+            if t0.elapsed() > Duration::from_secs(120) {
+                st.note("アップデート：画面が出たのを確かめられません（前のバージョンを残しておきます）");
+                return;
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        if let Some(u) = updater(&st.dir) {
+            u.confirm();
+            st.note(&format!("アップデート：v{} が動いたので、前のバージョンを片付けました", VERSION));
+        }
+    });
 }
 
 fn navigate(app: &AppHandle, st: &Shared) {
@@ -808,15 +858,39 @@ fn selftest(app: AppHandle, st: Arc<Shared>) {
 // ---------------------------------------------------------------- WebView2 が無いとき・窓を作れないとき
 /// これまでの形で動かし、エンジンが止まるまで待つ（エラーで止まったら知らせる）
 fn fallback_run(st: &Shared) {
-    match spawn_engine(st, true) {
-        Err(e) => plain_message(APP, &e),
-        Ok((mut c, logp)) => match c.wait() {
-            Ok(code) if !code.success() => {
-                st.note(&format!("エンジンがエラーで止まりました（{:?}）", code.code()));
-                plain_message(APP, &format!("PADDOCK GATE が止まりました（終了コード {:?}）。\n\n{}\n\n記録: {}", code.code(), log_tail(&logp), logp.display()));
+    let (mut c, logp) = match spawn_engine(st, true) {
+        Ok(x) => x,
+        Err(e) => return plain_message(APP, &e),
+    };
+    fallback_confirm(st);
+    let code = match c.wait() {
+        Ok(code) if !code.success() => code.code(),
+        _ => return,
+    };
+    st.note(&format!("エンジンがエラーで止まりました（{:?}）", code));
+    if let Some(u) = updater(&st.dir).filter(|u| u.pending() && !u.asked()) {
+        u.ask_roll_back(&format!("エンジンがエラーで止まりました（{:?}）", code)); // 前のバージョンに戻して起動し直す
+        if u.relaunch() {
+            return;
+        }
+    }
+    plain_message(APP, &format!("PADDOCK GATE が止まりました（終了コード {:?}）。\n\n{}\n\n記録: {}", code, log_tail(&logp), logp.display()));
+}
+
+/// これまでの形で動かしているとき：エンジンが応えたら、入れ替えたバージョンが動いたとみなす
+fn fallback_confirm(st: &Shared) {
+    let port = st.port;
+    if let Some(u) = updater(&st.dir).filter(|u| u.pending()) {
+        thread::spawn(move || {
+            for _ in 0..60 {
+                thread::sleep(Duration::from_secs(2));
+                if ping_version(port).as_deref() == Some(VERSION) {
+                    u.confirm();
+                    u.log(&format!("v{} が動いたので、前のバージョンを片付けました", VERSION));
+                    return;
+                }
             }
-            _ => {}
-        },
+        });
     }
 }
 
@@ -831,123 +905,32 @@ fn webview_missing() -> bool {
     }
 }
 
-// ---------------------------------------------------------------- アップデート（エンジンが runtime_update に用意した新しいバージョンに入れ替える）
-fn upd_log(dir: &Path, msg: &str) {
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(dir.join("runtime").join("shell.log")) {
-        let _ = writeln!(f, "[update] {}", msg);
-    }
-}
-
-fn upd_fail(dir: &Path, up: &Path, msg: &str) {
-    upd_log(dir, msg);
-    let _ = fs::write(dir.join("runtime").join("update_failed.txt"), msg);
-    let _ = fs::remove_dir_all(up); // 用意したものは捨てる（エンジンがあとで取り直す）
-}
-
-/// 起動したときだけ：用意された新しいバージョンがあり、エンジンが動いていなければ入れ替えて、新しい exe を起動する。
-/// 入れ替えるのは exe・runtime（同梱の Python とアプリ）・README・LICENSE だけ。設定・記録（sw_nas_operator_data）には触れない。
-/// 戻り値 true＝新しい exe を起動した（この古い exe はすぐ終わる）
-fn apply_update(dir: &Path, port: u16) -> bool {
-    let up = dir.join("runtime_update");
-    let _ = fs::remove_dir_all(dir.join("runtime_prev")); // 前回の入れ替えの残り
-    let exe = match std::env::current_exe() {
-        Ok(p) => p,
-        Err(_) => return false,
-    };
-    let name = match exe.file_name() {
-        Some(n) => n.to_owned(),
-        None => return false,
-    };
-    let mut prev_name = name.clone();
-    prev_name.push(".prev");
-    let prev_exe = dir.join(&prev_name);
-    let _ = fs::remove_file(&prev_exe);
-    let v = match fs::read_to_string(up.join("ready.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|j| j.get("version").and_then(|x| x.as_str()).map(String::from))
-    {
-        Some(v) => v,
-        None => return false,
-    };
-    if vt(&v) <= vt(VERSION) {
-        let _ = fs::remove_dir_all(&up);
-        return false;
-    }
-    if dev_env("PADDOCK_DIR").is_some() || port_busy(port) {
-        return false; // 試験中、またはエンジンが動いている（窓を閉じても裏でコピー中など）：入れ替えない
-    }
-    let files = up.join("files");
-    let new_exe = files.join("PADDOCK_GATE.exe");
-    if !new_exe.is_file() || !files.join("runtime").join("app").join(APP_PYC).is_file() {
-        upd_fail(dir, &up, "用意されたファイルが足りません");
-        return false;
-    }
-    upd_log(dir, &format!("v{} から v{} に入れ替えます", VERSION, v));
-    let rt = dir.join("runtime");
-    let rt_prev = dir.join("runtime_prev");
-    if let Err(e) = fs::rename(&rt, &rt_prev) {
-        upd_fail(dir, &up, &format!("runtime を動かせません（{}）", e));
-        return false;
-    }
-    if let Err(e) = fs::rename(files.join("runtime"), &rt) {
-        let _ = fs::rename(&rt_prev, &rt);
-        upd_fail(dir, &up, &format!("新しい runtime を置けません（{}）", e));
-        return false;
-    }
-    for f in ["shell.json", "shell.log", "last_run.log", "last_run.prev.log"] {
-        let _ = fs::copy(rt_prev.join(f), rt.join(f)); // 最前面の設定・記録は引き継ぐ
-    }
-    let back = |why: String| {
-        let _ = fs::rename(&rt, files.join("runtime"));
-        let _ = fs::rename(&rt_prev, &rt);
-        upd_fail(dir, &up, &why);
-    };
-    if let Err(e) = fs::rename(&exe, &prev_exe) {
-        back(format!("exe を動かせません（{}）", e));
-        return false;
-    }
-    if let Err(e) = fs::rename(&new_exe, &exe) {
-        let _ = fs::rename(&prev_exe, &exe);
-        back(format!("新しい exe を置けません（{}）", e));
-        return false;
-    }
-    if let Ok(rd) = fs::read_dir(&files) {
-        for ent in rd.flatten() {
-            let p = ent.path();
-            if p.is_file() {
-                let to = dir.join(ent.file_name());
-                let _ = fs::remove_file(&to);
-                let _ = fs::rename(&p, &to); // README.md・LICENSE.txt
-            }
-        }
-    }
-    let _ = fs::remove_dir_all(&up);
-    let _ = fs::remove_file(rt.join("update_failed.txt"));
-    upd_log(dir, &format!("v{} に入れ替えました。起動し直します", v));
-    if !relaunch_self(dir, &name) {
-        plain_message(APP, &format!("新しいバージョン（v{}）に入れ替えました。\nもう一度 PADDOCK_GATE.exe を起動してください。", v));
-    }
-    true
-}
-
-/// この exe（入れ替えたあとなら新しい exe）を起動し直す。新しいほうは、この窓が閉じるのを待ってから始まる
-fn relaunch_self(dir: &Path, name: &std::ffi::OsStr) -> bool {
-    Command::new(dir.join(name))
-        .current_dir(dir)
-        .env("PADDOCK_WAIT_PID", std::process::id().to_string())
-        .spawn()
-        .is_ok()
-}
-
 fn main() {
     let dir = exe_dir();
     let port = dev_env("PADDOCK_PORT").and_then(|p| p.parse().ok()).unwrap_or(DEFAULT_PORT);
     if let Some(pid) = std::env::var("PADDOCK_WAIT_PID").ok().and_then(|p| p.parse::<u32>().ok()) {
         wait_exit(pid, Duration::from_secs(30)); // アップデートで起動し直したとき：前の窓が閉じるのを待つ
     }
-    if apply_update(&dir, port) {
-        return; // 新しいバージョンを起動した
+    if !port_busy(port) {
+        // エンジンが動いていないときだけ（窓を閉じても裏でコピー中のことがある）
+        if let Some(u) = updater(&dir) {
+            if let Some(why) = u.begin() {
+                // 入れ替えたばかりのこのバージョンが動かなかった：前のバージョンに戻して起動する
+                if u.swap_back(VERSION, &why) && u.relaunch() {
+                    return;
+                }
+            }
+            if let Some(v) = u.apply() {
+                if u.relaunch() {
+                    return; // 新しいバージョンを起動した
+                }
+                // 新しい exe を起動できない（ウイルス対策ソフトに止められた など）：前のものに戻して、このまま起動を続ける
+                if !u.swap_back(&v, "新しい exe を起動できませんでした") {
+                    plain_message(APP, &format!("新しいバージョン（v{}）に入れ替えましたが、起動できませんでした。\nもう一度 PADDOCK_GATE.exe を起動してください。", v));
+                    return;
+                }
+            }
+        }
     }
     let _ = fs::create_dir_all(dir.join("runtime"));
     let log = OpenOptions::new().create(true).append(true).open(dir.join("runtime").join("shell.log")).ok();
@@ -993,15 +976,15 @@ fn main() {
         return;
     }
 
-    // 別の版が動いているとき：前の版なら先に終わってもらう（前の版の窓もいっしょに閉じる）。新しい版なら、この古い版は起動しない
+    // 別のバージョンが動いているとき：前のバージョンなら先に終わってもらう（前のバージョンの窓もいっしょに閉じる）。新しいバージョンなら、この古いバージョンは起動しない
     if let Some(v) = ping_version(port) {
         if !v.is_empty() && vt(&v) > vt(VERSION) {
-            plain_message(APP, &format!("新しい版（v{}）が動いています。この古い版（v{}）は起動しません。\n新しい版の PADDOCK_GATE.exe を使ってください。", v, VERSION));
+            plain_message(APP, &format!("新しいバージョン（v{}）が動いています。この古いバージョン（v{}）は起動しません。\n新しいバージョンの PADDOCK_GATE.exe を使ってください。", v, VERSION));
             return;
         }
         if v != VERSION {
-            let ppid = ping_ppid(port); // 前の版の窓（エンジンを起動したもの）
-            st.note(&format!("別の版（v{}）が動いているため入れ替えます", v));
+            let ppid = ping_ppid(port); // 前のバージョンの窓（エンジンを起動したもの）
+            st.note(&format!("別のバージョン（v{}）が動いているため入れ替えます", v));
             match http(port, "POST", "/api/handover", &[("X-SW-Handover", VERSION)], Duration::from_secs(5)) {
                 Some((200, _)) => {
                     let t0 = Instant::now();
@@ -1009,23 +992,23 @@ fn main() {
                         thread::sleep(Duration::from_millis(300));
                     }
                     if ping(port) || port_busy(port) {
-                        plain_message(APP, &format!("前の版（v{}）が終わりません。\nタスクバー右下のアイコン（または前の版の画面の［終了］）で終了してから、もう一度起動してください。", v));
+                        plain_message(APP, &format!("前のバージョン（v{}）が終わりません。\nタスクバー右下のアイコン（または前のバージョンの画面の［終了］）で終了してから、もう一度起動してください。", v));
                         return;
                     }
-                    wait_exit(ppid, Duration::from_secs(30)); // 前の版の窓が閉じるのを待つ（同じ窓が2つにならないように）
+                    wait_exit(ppid, Duration::from_secs(30)); // 前のバージョンの窓が閉じるのを待つ（同じ窓が2つにならないように）
                 }
                 Some((409, body)) => {
                     let msg = serde_json::from_str::<serde_json::Value>(&body)
                         .ok()
                         .and_then(|j| j.get("error").and_then(|e| e.as_str()).map(String::from))
                         .unwrap_or(body);
-                    plain_message(APP, &format!("前の版（v{}）が動いているため、入れ替えられませんでした。\n{}", v, msg));
+                    plain_message(APP, &format!("前のバージョン（v{}）が動いているため、入れ替えられませんでした。\n{}", v, msg));
                     return;
                 }
                 _ => {
                     plain_message(
                         APP,
-                        &format!("PADDOCK GATE の前の版（v{}）が裏で動いています。\n前の版の画面の［終了］（電源のボタン）で終了してから、もう一度起動してください。", v),
+                        &format!("PADDOCK GATE の前のバージョン（v{}）が裏で動いています。\n前のバージョンの画面の［終了］（電源のボタン）で終了してから、もう一度起動してください。", v),
                     );
                     return;
                 }

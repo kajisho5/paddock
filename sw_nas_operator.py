@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 同梱Python�
 import sw_nas_watch as W  # noqa: E402
 
 APP_NAME = "PADDOCK GATE"
-VERSION = "1.12.22"
+VERSION = "1.12.23"
 DEFAULT_PORT = 8797
 
 
@@ -137,8 +137,15 @@ class OpManager(W.Manager):
             return [r for r in roots if r["id"] == op["root"]]
         return roots
 
-    def folder_payload(self, rid, group):
-        out = super().folder_payload(rid, group)
+    own_mark = None       # GotMarks.own_event（このPCの GATE が置いた・消した目印だけの変化か）
+
+    def emit(self, ev):
+        if self.own_mark and self.own_mark(ev):
+            return 0      # 自分で置いた目印：変更ログに出さない（差し替えの行が埋もれないように）
+        return super().emit(ev)
+
+    def folder_payload(self, rid, group, memo=True):
+        out = super().folder_payload(rid, group, memo)
         if out.get("op") and group:
             files = [it for it in out["items"] if not it["d"] and not it.get("mk")]
             top = pres_candidates(files)
@@ -1538,23 +1545,38 @@ def pres_candidates(files):
     return [it for it in pres if pres_kind(it["p"]) == best]
 
 
-def arrival_time(path, fallback=0):
-    """NASにファイルが入った時刻の目安：作成日時（コピーされた時刻）と更新日時の新しいほう。属性を見るだけ"""
-    try:
+_ARRIVAL = {}          # (場所, 大きさ, 更新日時) -> NASに入った時刻（同じファイルのあいだは変わらないのでキャッシュする）
+
+
+def arrival_time(path, it, wait=1.0):
+    """NASにファイルが入った時刻の目安：作成日時（コピーされた時刻）と更新日時の新しいほう。属性を見るだけ。
+    NAS が応えないときは、一覧にある更新日時を使う"""
+    m = it.get("m", 0)
+    key = (path, it.get("s"), m)
+    if key in _ARRIVAL:
+        return _ARRIVAL[key]
+
+    def look():
         st = os.stat(W.long_path(path))
+        born = getattr(st, "st_birthtime", None)
+        if born is None and W.IS_WIN:
+            born = st.st_ctime
+        if len(_ARRIVAL) > 5000:
+            _ARRIVAL.clear()
+        _ARRIVAL[key] = max(born or 0, st.st_mtime)
+        return _ARRIVAL[key]
+    try:
+        return W.SLOW.call(("arrival",) + key, look, wait)
     except OSError:
-        return fallback
-    born = getattr(st, "st_birthtime", None)
-    if born is None and W.IS_WIN:
-        born = st.st_ctime
-    return max(born or 0, st.st_mtime)
+        return m
 
 
 def newest_of(base, items):
     """いちばん後から入ったもの。差が2秒未満で決められないときは None（フォルダを開く）"""
     if len(items) < 2:
         return items[0] if items else None
-    ts = sorted(((arrival_time(os.path.join(base, *it["p"].split("/")), it.get("m", 0)), it) for it in items),
+    end = time.monotonic() + 1.0          # NAS を待つ時間の合計
+    ts = sorted(((arrival_time(os.path.join(base, *it["p"].split("/")), it, max(0.05, end - time.monotonic())), it) for it in items),
                 key=lambda x: x[0], reverse=True)
     if ts[0][0] - ts[1][0] < 2:
         return None
@@ -1724,26 +1746,62 @@ class GotMarks:
     """演者の横のチェック＝NAS の演者フォルダに「会場取得」の目印画像があるか（［設定］でオンにしたときだけ）。
     チェックを入れると目印画像を1枚だけ置き（同じ名前があれば書かない）、外すと GATE が置いたものだけを消す。NAS のほかのファイルには触れない。
     チェックのあとで演者のデータが変わったら（差し替え）、GATE が置いた目印を消して「更新あり」にする（もう一度チェックで付け直す）。
-    PC受付などが目印を消したときは、NAS に無いのでそのままチェックが外れる。"""
+    PC受付などが目印を消したときは、NAS に無いのでそのままチェックが外れる。
+    見るのは、いま監視している会場・日の演者だけ（別の日の一覧は持っていないので、そこの目印には触らない）。
+    self.io：NAS の目印を置く・消すあいだ持つ（1つずつ行う）。self.lock：記録（mine・upd・auto）を読み書きする短いあいだだけ持つ。
+    NAS へのアクセス中に self.lock は持たない（NAS が応えないときに、画面への返事まで止めないため）。"""
     NAME = "got_marks.json"
+    TOL = 2_000_000_000        # 更新日時の違いの許容（NAS によっては秒の単位に丸められる）
+    KEEP = 30 * 86400          # 置いた記録を残す期間
+    KEEP_AUTO = 5000           # 自動で置いた記録を残す数
+    EVERY = 3                  # 見直す間隔（秒）
+    GRACE = 15                 # 置いた直後の猶予（NAS の一覧が追いつくまで）
 
     def __init__(self, mgr, opener):
         self.mgr = mgr
         self.opener = opener
         self.lock = threading.Lock()
+        self.io = threading.Lock()
+        self.own = {}             # 自分で置いた・消した目印の場所 -> 時刻（変更ログに出さないため）
+        mgr.own_mark = self.own_event
         d = mgr.store.read_json(self.NAME, None)
         d = d if isinstance(d, dict) else {}
-        self.mine = {k: v for k, v in (d.get("mine") or {}).items() if isinstance(k, str) and isinstance(v, dict) and v.get("rel")}
-        self.upd = {k: float(v) for k, v in (d.get("upd") or {}).items() if isinstance(k, str) and isinstance(v, (int, float))}
+        old = time.time() - self.KEEP
+        self.mine = {k: v for k, v in (d.get("mine") or {}).items()
+                     if isinstance(k, str) and "|" in k and isinstance(v, dict) and v.get("rel") and len(v.get("sig") or ()) == 2
+                     and float(v.get("t") or 0) > old}
+        self.upd = {k: float(v) for k, v in (d.get("upd") or {}).items() if isinstance(k, str) and isinstance(v, (int, float)) and v > old}
         # 自動で置いた（または置こうとした）ときのデータの印。同じデータのあいだは置き直さない
         # （PC受付などが目印を消した・手でチェックを外したときに、勝手に付け直さないため）
-        self.auto = {k: v for k, v in (d.get("auto") or {}).items() if isinstance(k, str) and isinstance(v, str)}
+        self.auto = dict([(k, v) for k, v in (d.get("auto") or {}).items() if isinstance(k, str) and isinstance(v, str)][-self.KEEP_AUTO:])
         self.auto_fail = {}
         self.auto_err = None      # 自動で置けなかったとき（画面に出す）
         threading.Thread(target=self._loop, daemon=True, name="got").start()
 
     def _save(self):
+        """self.lock を持って呼ぶ"""
         self.mgr.store.write_json(self.NAME, {"mine": self.mine, "upd": self.upd, "auto": self.auto})
+
+    def own_event(self, ev):
+        """この変化は、このPCの GATE が置いた・消した目印だけか（変更ログに出さない）"""
+        g, items = ev.get("group"), ev.get("items") or []
+        if not g or not items or ev.get("n_items", len(items)) != len(items):
+            return False
+        now = time.time()
+        with self.lock:
+            return all(it.get("op") in ("add", "mod", "del") and now - self.own.get("%s/%s" % (g, it.get("path")), 0) < 900 for it in items)
+
+    def _mark_own(self, rel):
+        now = time.time()
+        with self.lock:
+            if len(self.own) > 2000:
+                self.own = {k: t for k, t in self.own.items() if now - t < 900}
+            self.own[rel] = now
+
+    @classmethod
+    def _same(cls, a, b):
+        """大きさと更新日時が同じか（NAS の丸めの分は許す）"""
+        return a[0] == b[0] and abs(a[1] - b[1]) <= cls.TOL
 
     def get(self):
         with self.lock:
@@ -1788,7 +1846,11 @@ class GotMarks:
         if not group or (prefix and not group.startswith(prefix)):
             raise ValueError("この会場の演者フォルダではありません")
         p = self.mgr.resolve(root, group)
-        if not os.path.isdir(W.long_path(p)):
+        try:
+            there = W.SLOW.call(("isdir", p), lambda: os.path.isdir(W.long_path(p)), 6)
+        except W.NasSlow:
+            raise ValueError("NAS の応答がないため開けません。スライドは、このPCのコピー（［発表ファイルを開く］）から開けます")
+        if not there:
             raise ValueError("NAS に演者フォルダが見つかりません（削除・移動された可能性）: " + p)
         W.reveal(p)
         self.mgr.log("nas folder opened: " + group)
@@ -1874,63 +1936,103 @@ class GotMarks:
             raise ValueError("［設定］→「演者のスライドを開く」で、チェックで目印を置く設定をオンにしてください")
         w = self._watcher(root, group)
         key = root + "|" + group
-        got, h, busy, _n = self._scan(w, group)
-        with self.lock:
+        try:   # NAS が応えないときは、画面への返事を先に返す（置く・外すのは裏で続ける）
+            return W.SLOW.call(("got", key, bool(on)), lambda: self._set(w, key, group, bool(on)), 8)
+        except W.NasSlow:
+            raise ValueError("NAS の応答がありません。応答が戻りしだい、会場取得の目印を%s" % ("置きます" if on else "外します"))
+
+    def _set(self, w, key, group, on):
+        with self.io:
+            got, h, busy, _n = self._scan(w, group)
             if on:
-                if got:
+                if not got:
+                    if busy:
+                        raise ValueError("この演者のデータを NAS に受信中です。受信が終わってからチェックしてください")
+                    got = not self._place(w, key, group, h)
+                with self.lock:
                     self.upd.pop(key, None)
+                    self.auto[key] = h
                     self._save()
-                    return {"ok": True, "already": True}
-                if busy:
-                    raise ValueError("この演者のデータを NAS に受信中です。受信が終わってからチェックしてください")
-                self._place(w, key, group, h)
-                self.auto[key] = h
-                self._save()
-                return {"ok": True}
-            r = self.mine.get(key)
-            if not r:
-                if got:
-                    raise ValueError("この目印は GATE が置いたものではないため、外せません（NAS 上で消してください）")
+                return {"ok": True, "already": True} if got else {"ok": True}
+            with self.lock:
+                r = self.mine.get(key)
+            if r:
+                self._remove(w, key, r)
+            elif got:
+                raise ValueError("この目印は GATE が置いたものではないため、外せません（NAS 上で消してください）")
+            with self.lock:
                 self.upd.pop(key, None)
-                self.auto[key] = h
+                self.auto[key] = h        # 手で外した：このデータのあいだは自動で付け直さない
                 self._save()
-                return {"ok": True}
-            self._remove(w, key, r)
-            self.upd.pop(key, None)
-            self.auto[key] = h        # 手で外した：このデータのあいだは自動で付け直さない
-            self._save()
             return {"ok": True}
 
     def _place(self, w, key, group, h):
-        """目印画像を1枚置く（self.lock を持って呼ぶ）。同じ名前のファイルがあれば書かない"""
+        """目印画像を1枚置く（self.io を持って呼ぶ）。
+        同じ名前の目印がもうあれば書かずに False を返す（もう1台の GATE や受付が、ひと足先に置いたとき）"""
         name, b = self._src()
         rel = group + "/" + name
-        path = os.path.join(w.path, *rel.split("/"))
+        path = W.long_path(os.path.join(w.path, *rel.split("/")))
+        made = False
         try:
-            with open(W.long_path(path), "xb") as f:   # 同じ名前のファイルがあれば書かない（上書きしない）
+            with open(path, "xb") as f:   # 同じ名前のファイルがあれば書かない（上書きしない）
+                made = True
+                self._mark_own(rel)
                 f.write(b)
                 f.flush()
                 os.fsync(f.fileno())
+            st = os.stat(path)
         except FileExistsError:
-            raise ValueError("同じ名前のファイルが演者フォルダにあります: " + name)
+            return False
         except OSError as e:
+            if made:      # 書きかけの目印を残さない（名前だけで「会場取得済」と読まれるため）。消すのは、いま自分で作ったものだけ
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
             raise ValueError("NAS に目印を置けませんでした: " + W._err(e))
-        st = os.stat(W.long_path(path))
-        self.mine[key] = {"rel": rel, "sig": [st.st_size, st.st_mtime_ns], "data": h, "t": time.time()}
-        self.upd.pop(key, None)
+        with self.lock:
+            self.mine[key] = {"rel": rel, "sig": [st.st_size, st.st_mtime_ns], "data": h, "t": time.time()}
+            self.upd.pop(key, None)
         self.mgr.log("got mark placed: " + rel)
+        return True
+
+    def _remove(self, w, key, r):
+        """GATE が置いた目印だけを消す（self.io を持って呼ぶ。大きさ・更新日時が置いたときのままのとき）"""
+        path = W.long_path(os.path.join(w.path, *r["rel"].split("/")))
+        try:
+            st = os.stat(path)
+            if self._same((st.st_size, st.st_mtime_ns), r["sig"]):
+                self._mark_own(r["rel"])
+                os.remove(path)
+                self.mgr.log("got mark removed: " + r["rel"])
+        except FileNotFoundError:
+            if not os.path.isdir(W.long_path(w.path)):      # 目印が無いのではなく、NAS が見えない（Windows では同じエラーになる）
+                raise ValueError("NAS の目印を消せませんでした: NASに接続できません")
+        except OSError as e:
+            raise ValueError("NAS の目印を消せませんでした: " + W._err(e))
+        with self.lock:
+            self.mine.pop(key, None)
+
+    @staticmethod
+    def _gone(w, rel):
+        """目印が NAS から消えたか（NAS そのものが見えないときは、消えたとみなさない）"""
+        return not os.path.exists(W.long_path(os.path.join(w.path, *rel.split("/")))) and os.path.isdir(W.long_path(w.path))
+
+    def _here(self):
+        """いま監視している会場・日：(監視フォルダのID, 監視係, 会場の前置き)。NAS をまだ確かめられていないときは None"""
+        op = self.mgr.cfg["op"]
+        w = self.mgr.watchers.get(op["root"]) if op["enabled"] else None
+        if not w or not w.online or w.committed is None:
+            return None
+        return op["root"], w, (op["venue"] + "/") if op["venue"] else ""
 
     def _auto(self):
-        """自動：演者のデータが、使っているコピー先すべてに「いまの NAS の版のまま」コピーし終わったら目印を置く
-        （データ1つの版につき1回だけ。手で外した・PC受付などが消したときは、同じデータのあいだは付け直さない）"""
-        op = self.mgr.cfg["op"]
-        if not op["enabled"]:
+        """自動：演者のデータが、使っているコピー先すべてに「いまの NAS のデータのまま」コピーし終わったら目印を置く
+        （同じデータにつき1回だけ。手で外した・PC受付などが消したときは、同じデータのあいだは付け直さない）"""
+        here = self._here()
+        if not here:
             return False
-        root = op["root"]
-        w = self.mgr.watchers.get(root)
-        if not w or not w.online or w.committed is None:
-            return False
-        prefix = (op["venue"] + "/") if op["venue"] else ""
+        root, w, prefix = here
         with w.lock:
             groups = [k for k, s in (w.current or {}).items()
                       if s == W.DIR and k.count("/") + 1 == w.depth and k.startswith(prefix)]
@@ -1945,22 +2047,20 @@ class GotMarks:
                 continue                         # 受付済の目印がまだ（受付が確かめてから置く設定）
             if not self.mgr.copier.copied_now(data):
                 continue                         # このPCへのコピーがまだ（または問題あり）
-            with self.lock:
-                if got:       # もう目印がある：GATE が置いたものなら、新しいデータの分として持ち直す
-                    if not any(os.path.exists(W.long_path(os.path.join(w.path, *k.split("/")))) for k, _s in got):
-                        continue  # 一覧が古い（いま消したばかりなど）：次の周回で確かめ直す
-                    r = self.mine.get(key)
-                    if r:
-                        r["data"] = h
-                    self.upd.pop(key, None)
-                    self.auto[key] = h
-                    ch = True
-                    continue
+            with self.io:
+                if got and not any(os.path.exists(W.long_path(os.path.join(w.path, *k.split("/")))) for k, _s in got):
+                    continue                     # 一覧が古い（いま消したばかりなど）：次の周回で確かめ直す
                 try:
-                    self._place(w, key, g, h)
-                    self.auto[key] = h
-                    self.auto_fail.pop(key, None)
-                    self.auto_err = None
+                    if not got:
+                        self._place(w, key, g, h)     # もう1台の GATE や受付が先に置いていたら、それでよい
+                    with self.lock:
+                        r = self.mine.get(key)
+                        if r:                    # GATE が置いたものなら、新しいデータの分として持ち直す
+                            r["data"] = h
+                        self.upd.pop(key, None)
+                        self.auto[key] = h
+                        self.auto_fail.pop(key, None)
+                        self.auto_err = None
                     ch = True
                 except ValueError as e:
                     self.auto_fail[key] = now
@@ -1968,65 +2068,74 @@ class GotMarks:
                     self.mgr.log("got mark (auto): %s" % e)
         return ch
 
-    def _remove(self, w, key, r):
-        """GATE が置いた目印だけを消す（大きさ・更新日時が置いたときのままのとき）"""
-        path = os.path.join(w.path, *r["rel"].split("/"))
-        try:
-            st = os.stat(W.long_path(path))
-            if [st.st_size, st.st_mtime_ns] == list(r["sig"]):
-                os.remove(W.long_path(path))
-                self.mgr.log("got mark removed: " + r["rel"])
-        except FileNotFoundError:
-            pass
-        except OSError as e:
-            raise ValueError("NAS の目印を消せませんでした: " + W._err(e))
-        self.mine.pop(key, None)
-
     def _loop(self):
         while True:
-            time.sleep(3)
+            time.sleep(self.EVERY)
             try:
                 self._tick()
             except Exception as e:
                 self.mgr.log("got marks: %r" % (e,))
 
-    def _tick(self):
+    def _follow(self, w, key, r):
+        """演者フォルダが一覧に無い：名前が変わっただけなら、置いた目印のいまの場所を返す（同じ名前・大きさ・更新日時のもの）"""
+        name = "/" + r["rel"].rsplit("/", 1)[-1]
         with self.lock:
-            items = list(self.mine.items())
+            known = {x["rel"] for x in self.mine.values()}
+        with w.lock:
+            c = [(k, s) for k, s in (w.current or {}).items()
+                 if s != W.DIR and k.endswith(name) and k.count("/") == w.depth and k not in known and self._same(s, r["sig"])]
+        ex = [k for k, s in c if list(s) == list(r["sig"])]
+        hit = ex if len(ex) == 1 else [k for k, _s in c]
+        return hit[0] if len(hit) == 1 else None
+
+    def _tick(self):
+        st = self.opener.settings
+        here = self._here() if st.get("got") else None      # オフのあいだは、NAS を見に行かない・触らない
+        if not here:
+            return
+        root, w, prefix = here
+        with self.lock:
+            items = [(k, k.split("|", 1)[1], r) for k, r in self.mine.items() if k.startswith(root + "|" + prefix)]
         ch = False
-        by_root = {}
-        for key, r in items:
-            root, group = key.split("|", 1)
-            by_root.setdefault(root, []).append((key, group, r))
-        for root, lst in by_root.items():
-            w = self.mgr.watchers.get(root)
-            if not w or not w.online or w.committed is None:
-                continue
-            scans = self._scan_many(w, [g for _k, g, _r in lst])
-            for key, group, r in lst:
-                got, h, busy, _n, _d, _r = scans[group]
-                if time.time() - float(r.get("t") or 0) < 15:
-                    continue                     # 置いた直後（NAS の一覧がまだ追いついていない）
-                if r["rel"] not in {k for k, _s in got} and \
-                        not os.path.exists(W.long_path(os.path.join(w.path, *r["rel"].split("/")))):
-                    with self.lock:              # PC受付などが消した：チェックが外れる（一覧に無いときだけ NAS を直接確かめる）
+        scans = self._scan_many(w, [g for _k, g, _r in items]) if items else {}
+        with w.lock:
+            alive = {g for _k, g, _r in items if (w.current or {}).get(g) == W.DIR}
+        for key, group, r in items:
+            if time.time() - float(r.get("t") or 0) < self.GRACE:
+                continue                         # 置いた直後（NAS の一覧がまだ追いついていない）
+            got, h, busy, _n, _d, _r = scans[group]
+            if r["rel"] not in {k for k, _s in got}:
+                to = self._follow(w, key, r) if group not in alive else None
+                if to:                           # 演者フォルダの名前が変わった：記録も新しい名前に移す
+                    nk = root + "|" + to.rsplit("/", 1)[0]
+                    with self.lock:
+                        if self.mine.get(key) is r:
+                            del self.mine[key]
+                            self.mine[nk] = dict(r, rel=to)
+                            for m in (self.auto, self.upd):
+                                if key in m:
+                                    m[nk] = m.pop(key)
+                            ch = True
+                elif self._gone(w, r["rel"]):
+                    with self.lock:              # PC受付などが消した：チェックが外れる
                         if self.mine.get(key) is r:
                             self.mine.pop(key, None)
                             ch = True
-                    continue
-                if busy or h == r["data"]:
-                    continue
+                continue                         # 一覧に無いのに NAS にはある：一覧がまだ追いついていない。データが変わったとは決めない
+            if busy or h == r["data"]:
+                continue
+            with self.io:
                 with self.lock:
                     if self.mine.get(key) is not r:
                         continue
-                    try:   # チェックのあとでデータが変わった（差し替え）：置いた目印を消して「更新あり」に
-                        self._remove(w, key, r)
+                try:   # チェックのあとでデータが変わった（差し替え）：置いた目印を消して「更新あり」に
+                    self._remove(w, key, r)
+                    with self.lock:
                         self.upd[key] = time.time()
-                        ch = True
-                    except ValueError as e:
-                        self.mgr.log("got mark: %s" % e)
-        st = self.opener.settings
-        if st.get("got") and st.get("got_auto"):
+                    ch = True
+                except ValueError as e:
+                    self.mgr.log("got mark: %s" % e)
+        if st.get("got_auto"):
             ch = self._auto() or ch
         if ch:
             with self.lock:
@@ -2122,8 +2231,7 @@ class Stage:
                     g = k.split("|", 1)[1]
                     if g not in out or out[g][1] < ts:
                         out[g] = ["", ts]
-        items = sorted(out.items(), key=lambda x: -x[1][1])[:400]
-        return dict(items)
+        return dict(sorted(out.items(), key=lambda x: -x[1][1])[:3000])     # 新しい順
 
     def merge(self, root, entries, off=0.0):
         """バックアップPCから届いた記録を合わせる（新しいほうを使う）。変わったら True
@@ -2179,6 +2287,8 @@ class Pair:
     送るのは演者フォルダの名前と状態だけ。NASには触らない。"""
     NAME = "pair.json"
     PORT = 8796
+    PKT = 1100            # 1つの知らせの大きさの目安（これより大きいと途中で分割され、1つ欠けると全部届かなくなる）
+    MORE = 8              # いちばん新しい記録のほかに、1回に送る知らせの数（残りは次の回に順番に送る）
 
     def __init__(self, mgr, stage, data_dir):
         self.mgr, self.stage, self.dir = mgr, stage, data_dir
@@ -2273,7 +2383,24 @@ class Pair:
             p, port = m.group(1), int(m.group(2))
         return socket.getaddrinfo(p, port, socket.AF_INET, socket.SOCK_DGRAM)[0][4]
 
+    def _parts(self, root, venue):
+        """いまの会場の記録を、新しい順に小さく分ける。1つめに、いちばん新しい操作（発表中の人など）が入る"""
+        pre = venue + "/" if venue else ""
+        out, cur, size = [], {}, 0
+        for g, v in self.stage.snapshot(root).items():
+            if not g.startswith(pre):
+                continue                  # 別の日・会場の記録：相手は同じ会場のものだけを受け取る
+            n = len(g.encode("utf-8")) + 40
+            if cur and size + n > self.PKT - 300:
+                out.append(cur)
+                cur, size = {}, 0
+            cur[g] = v
+            size += n
+        out.append(cur)                   # 記録が無くても1つは送る（つながっていることを知らせるため）
+        return out
+
     def _send_loop(self):
+        turn = 0
         while not self.stop:
             self.ev.wait(3.0)
             self.ev.clear()
@@ -2283,19 +2410,24 @@ class Pair:
             if not root:
                 continue
             try:
-                body = json.dumps({"v": 1, "from": os.environ.get("COMPUTERNAME") or socket.gethostname(), "ts": time.time(),
-                                   "n": secrets.token_hex(8), "venue": (self.mgr.cfg.get("op") or {}).get("venue", ""),
-                                   "st": self.stage.snapshot(root)}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-                pkt = body + b"\n" + self._sig(body).encode("ascii")
-                if len(pkt) > 60000:
-                    continue
-                with self.lock:
-                    sk = self.sock
-                if sk:
-                    sk.sendto(pkt, self._peer_addr())
+                venue = (self.mgr.cfg.get("op") or {}).get("venue", "")
+                parts = self._parts(root, venue)
+                rest = parts[1:]
+                pick = [parts[0]] + [rest[(turn + i) % len(rest)] for i in range(min(self.MORE, len(rest)))]
+                turn = (turn + self.MORE) % len(rest) if rest else 0
+                addr = self._peer_addr()
+                for st in pick:
+                    body = json.dumps({"v": 1, "from": os.environ.get("COMPUTERNAME") or socket.gethostname(), "ts": time.time(),
+                                       "n": secrets.token_hex(8), "venue": venue, "st": st},
+                                      ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    with self.lock:
+                        sk = self.sock
+                    if not sk:
+                        break
+                    sk.sendto(body + b"\n" + self._sig(body).encode("ascii"), addr)
                     self.last_tx = time.time()
-                    if self.err.startswith("送れません"):
-                        self.err = ""
+                if self.err.startswith("送れません"):
+                    self.err = ""
             except OSError as e:
                 self.err = "送れません（%s）: %s" % (self.cfg["peer"], e)
 
@@ -2307,7 +2439,13 @@ class Pair:
             except socket.timeout:
                 continue
             except OSError:
-                return   # 閉じた（設定を変えた）
+                with self.lock:
+                    if self.sock is not sk:
+                        return       # 閉じた（設定を変えた）
+                # 相手の GATE がまだ起動していないと、Windows は「前に送った分が届かなかった」ことをここでエラーにする（10054）。
+                # 受け取りは続ける（やめると、相手があとから起動しても、ずっと届かないままになる）
+                time.sleep(0.05)
+                continue
             try:
                 body, sig = pkt.rsplit(b"\n", 1)
                 if not hmac.compare_digest(self._sig(body), sig.decode("ascii", "replace")):
@@ -2399,7 +2537,7 @@ class Opener:
     """演者のスライド・フォルダを、このPCのコピー先（コピー済みのもの）から開く。
     NAS上のファイルは開かない（会場側・受付の差し替えに影響を出さないため。PowerPointの鍵ファイルもNASに作らない）。"""
     LABELS = {"todo": "コピー待ち", "copying": "コピー中", "wait": "NASへの受信が終わるのを待っています", "srcbusy": "NAS側で使用中",
-              "busy": "差し替え待ち", "old": "新しい版はまだこのPCにありません", "off": "コピー先に接続できません", "err": "コピーできませんでした"}
+              "busy": "差し替え待ち", "old": "新しいバージョンはまだこのPCにありません", "off": "コピー先に接続できません", "err": "コピーできませんでした"}
 
     def __init__(self, mgr, data_dir):
         self.mgr = mgr
@@ -2415,8 +2553,8 @@ class Opener:
         out["dbl"] = d.get("dbl") if d.get("dbl") in ("file", "show", "folder") else OPEN_DEFAULTS["dbl"]
         out["multi"] = d.get("multi") if d.get("multi") in ("newest", "folder") else OPEN_DEFAULTS["multi"]
         out["got"] = bool(d.get("got", False))   # 演者の横のチェックで NAS に「会場取得」の目印を置く（既定はオフ）
-        out["got_auto"] = bool(d.get("got_auto", False))
-        out["got_when"] = "recv" if d.get("got_when") == "recv" else "copy"   # 自動で置く：コピーが終わったら／受付済の目印も入ってから   # このPCへのコピーが終わったら自動で目印を置く（既定はオフ）
+        out["got_auto"] = bool(d.get("got_auto", False))   # このPCへのコピーが終わったら自動で目印を置く（既定はオフ）
+        out["got_when"] = "recv" if d.get("got_when") == "recv" else "copy"   # 自動で置くとき：コピーが終わったら／受付済の目印も入ってから
         out["got_src"] = str(d.get("got_src") or "").strip().strip('"\'“”').strip()[:1000]
         out["enter"] = d.get("enter") if d.get("enter") in ("file", "show", "now") else OPEN_DEFAULTS["enter"]   # GATE で Enter を押したとき
         return out
@@ -2487,7 +2625,7 @@ class Opener:
                 raise ValueError("ファイルが見つかりません（NAS側で名前が変わった・消えた可能性）")
             target = {"p": rel, "cp": self.mgr.copier.file_states([full]).get(full) or {}}
         elif how != "folder":
-            fp = self.mgr.folder_payload(root, group)
+            fp = self.mgr.folder_payload(root, group, memo=False)      # NAS にあるメモは読まない（NAS が応えなくても開けるように）
             files = [it for it in fp["items"] if not it.get("d") and not it.get("mk")]
             top = pres_candidates(files)
             if len(top) == 1:
@@ -2515,8 +2653,8 @@ class Opener:
                              % (name, d["label"], self.LABELS.get(st, "コピー待ち")))
         if not have:
             raise ValueError("「%s」の中に「%s」が見つかりません" % (d["label"], name))
-        if st not in ("ok", "edited", None):   # 前にコピーした版を開く（新しい版はまだ）
-            msg = ((msg + "\n") if msg else "") + "前の版を開きました。新しい版はまだこのPCにありません（%s）" % self.LABELS.get(st, "コピー待ち")
+        if st not in ("ok", "edited", None):   # 前にコピーしたバージョンを開く（新しいバージョンはまだ）
+            msg = ((msg + "\n") if msg else "") + "前のバージョンを開きました。新しいバージョンはまだこのPCにありません（%s）" % self.LABELS.get(st, "コピー待ち")
         show = how == "show" and os.path.splitext(name)[1].lower() in (SHOW_EXT + ((".key",) if W.IS_MAC else ()))
         OPEN_FN(path, "show" if show else "file")
         return {"ok": True, "what": "show" if show else "file", "path": path, "dest": d["label"], "name": name, "msg": msg}
@@ -2533,7 +2671,9 @@ UPD_RATE = 4 * 1024 * 1024      # 取ってくる速さの上限（会場のネ�
 class Updater:
     """GitHub の Releases に新しい PADDOCK GATE があれば、裏で取ってきて確かめ、置いておく（runtime_update）。
     入れ替えは、次に PADDOCK_GATE.exe を起動したとき（または［終了して入れ替える］を押したとき）に窓（exe）が行う。
-    発表中に勝手に止めたり入れ替えたりはしない。NAS には何もしない。設定・記録のフォルダには触れない。"""
+    発表中に勝手に止めたり入れ替えたりはしない。NAS には何もしない。設定・記録のフォルダには触れない。
+    用意したあとも確かめ続ける（さらに新しいものが出たら取り直す。取り下げられたら捨てる）。
+    入れ替えたあと起動できなかったバージョン（窓が前のバージョンに戻したもの）は、自動では入れ直さない。"""
     NAME = "update.json"
     EVERY = 6 * 3600
 
@@ -2553,6 +2693,7 @@ class Updater:
         self.pct = 0
         self.checked = 0.0
         self.kick = threading.Event()
+        self.skip = self._read_skip()
         r = self._read_ready()
         if r:
             self.ready, self.state = r, "ready"
@@ -2566,6 +2707,14 @@ class Updater:
 
     def dir(self):
         return os.path.join(self.home, "runtime_update")
+
+    def _read_skip(self):
+        """入れ替えたが起動できず、窓が前のバージョンに戻したバージョン"""
+        try:
+            with open(os.path.join(self.home, "runtime", "update_skip.json"), encoding="utf-8") as f:
+                return str(json.load(f).get("version") or "")
+        except (OSError, ValueError, AttributeError):
+            return ""
 
     def _read_ready(self):
         if not self.home:
@@ -2596,17 +2745,26 @@ class Updater:
         while True:
             manual = self.kick.is_set()
             self.kick.clear()
-            if (self.auto or manual) and not self.ready:
+            if self.auto or manual:
                 try:
                     self._run(manual)
                 except Exception as e:     # 失敗しても GATE の動きには関係させない
-                    self.state, self.msg = "error", "アップデートを確かめられませんでした（%s）" % W._err(e) if isinstance(e, OSError) else str(e)
+                    if self.ready:         # もう用意できているものは、そのまま使える
+                        self.state, self.msg = "ready", ""
+                    else:
+                        self.state, self.msg = "error", "アップデートを確かめられませんでした（%s）" % W._err(e) if isinstance(e, OSError) else str(e)
                     self.mgr.log("update: %r" % (e,))
             self.kick.wait(self.EVERY)
 
     def _get(self, url, timeout=20):
         from urllib.request import Request, urlopen
         return urlopen(Request(url, headers={"User-Agent": "PADDOCK-GATE/" + VERSION, "Accept": "application/vnd.github+json"}), timeout=timeout)
+
+    def _drop(self):
+        """用意したものを捨てる"""
+        with self.lock:
+            self.ready = ""
+            shutil.rmtree(self.dir(), ignore_errors=True)
 
     def _run(self, manual):
         self.state, self.msg, self.pct = "checking", "", 0
@@ -2621,11 +2779,19 @@ class Updater:
             v = tag[len("gate-v"):]
             if best is None or W.ver_tuple(v) > W.ver_tuple(best[0]):
                 best = (v, x)
+        if self.ready and (not best or W.ver_tuple(best[0]) < W.ver_tuple(self.ready)):
+            self.mgr.log("update: 用意した v%s が取り下げられていたため、捨てました" % self.ready)
+            self._drop()
         if not best or W.ver_tuple(best[0]) <= W.ver_tuple(VERSION):
             self.state, self.latest = "latest", VERSION if not best else best[0]
             return
         v, x = best
         self.latest, self.notes = v, str(x.get("body") or "")
+        if v == self.ready:
+            self.state, self.pct = "ready", 100
+            return
+        if v == self.skip and not manual:
+            raise ValueError("v%s は、このPCで起動できなかったため、自動では入れません（［今すぐ確かめる］を押すと取り直します）" % v)
         asset = next((a for a in x.get("assets") or [] if a.get("name") == UPD_ASSET % v), None)
         if not asset:
             raise ValueError("v%s の配布ファイルが見つかりません" % v)
@@ -2637,9 +2803,8 @@ class Updater:
         url = str(asset.get("browser_download_url") or "")
         if not url.startswith("https://github.com/%s/releases/download/" % UPD_REPO):
             raise ValueError("配布ファイルの場所がおかしいため取りませんでした")
-        d = self.dir()
-        if os.path.isdir(d):
-            shutil.rmtree(d, ignore_errors=True)
+        d = self.dir() + "_new"          # 別の場所に用意し、そろってから入れ替える（もう用意できているものを、途中で壊さない）
+        shutil.rmtree(d, ignore_errors=True)
         os.makedirs(d, exist_ok=True)
         part = os.path.join(d, "download.part")
         self.state = "downloading"
@@ -2662,17 +2827,20 @@ class Updater:
                     time.sleep(lag)
         if got != size or (want and h.hexdigest() != want):
             raise ValueError("取ってきた配布ファイルが壊れています（もう一度確かめます）")
-        self._stage(part, v)
+        self._stage(part, v, d)
         os.remove(part)
         with open(os.path.join(d, "ready.json"), "w", encoding="utf-8") as f:
             json.dump({"version": v, "sha256": h.hexdigest(), "at": time.time()}, f)
-        self.ready, self.state, self.pct = v, "ready", 100
+        with self.lock:                  # ［終了して入れ替える］と重ならないように
+            shutil.rmtree(self.dir(), ignore_errors=True)
+            os.rename(d, self.dir())
+            self.ready, self.state, self.pct = v, "ready", 100
         self.mgr.log("update: v%s を用意しました（次の起動で入れ替え）" % v)
 
-    def _stage(self, zpath, v):
-        """zip を runtime_update\files に展開する（中身を確かめる。zip の外へは書かない）"""
+    def _stage(self, zpath, v, d):
+        """zip を d の files に展開する（中身を確かめる。zip の外へは書かない）"""
         import zipfile
-        dst = os.path.join(self.dir(), "files")
+        dst = os.path.join(d, "files")
         with zipfile.ZipFile(zpath) as z:
             bad = z.testzip()
             if bad:
@@ -2709,7 +2877,7 @@ class OpHandler(W.Handler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-                         "img-src 'self' data:; connect-src 'self' http://ipc.localhost ipc:; frame-ancestors 'none'; base-uri 'none'")   # ipc：Tauri 版の窓とのやりとり
+                         "img-src 'self' data:; connect-src 'self' http://ipc.localhost ipc:; frame-ancestors 'none'; base-uri 'none'")   # ipc：Tauri の窓とのやりとり
         self.end_headers()
         self.wfile.write(body)
 
@@ -2837,7 +3005,7 @@ class OpHandler(W.Handler):
                 msg = block() if block else ""
                 if msg:
                     return self.deny(409, msg)
-                with open(os.path.join(self.server.upd.dir(), "relaunch"), "w", encoding="utf-8") as f:
+                with self.server.upd.lock, open(os.path.join(self.server.upd.dir(), "relaunch"), "w", encoding="utf-8") as f:
                     f.write(VERSION)
                 self.send_json({"ok": True, "version": self.server.upd.ready})
                 W.request_quit(self.server, "アップデートのため終了します（v%s に入れ替えて起動し直します）" % self.server.upd.ready)
@@ -3854,7 +4022,7 @@ const _opRC3=renderCfg;renderCfg=function(){_opRC3();
      <label><input type="radio" name="ooDbl" value="show" ${st.dbl==="show"?"checked":""}>発表ファイルをスライドショーで開く（PowerPoint のとき）</label>
      <label><input type="radio" name="ooDbl" value="folder" ${st.dbl==="folder"?"checked":""}>演者フォルダを開く（Explorer）</label></span>
     <span>発表ファイルが2つ以上あるとき</span><span class="checks" style="flex-direction:column;gap:6px;align-items:flex-start">
-     <label><input type="radio" name="ooMulti" value="newest" ${st.multi!=="folder"?"checked":""}>後から入ったほうを開く（差し替え版が後から届いたとき用。どちらか決められないときはフォルダ）</label>
+     <label><input type="radio" name="ooMulti" value="newest" ${st.multi!=="folder"?"checked":""}>後から入ったほうを開く（差し替えたファイルが後から届いたとき用。どちらか決められないときはフォルダ）</label>
      <label><input type="radio" name="ooMulti" value="folder" ${st.multi==="folder"?"checked":""}>フォルダを開く（どれを使うか目で選ぶ）</label></span>
    </div>
    <p class="hint">開くのは、<b>このPCのコピー先にコピーが終わったファイル</b>です。NAS上のファイルは開きません（会場側の作業や、受付での差し替えに影響を出さないため）。コピー中・コピー待ちのときは開かずに知らせます。<br>コピー先を追加・変更したときは、［保存］してからもう一度開くと「開くコピー」に出ます。</p>`;

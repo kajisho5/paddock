@@ -43,6 +43,7 @@ export interface Root {
   scan_ms?: number;
   last_scan?: number;
   scanning?: boolean;
+  stall?: number;   // NAS から返事が来ないまま何秒たったか（10秒までは 0）
   n_warns?: number;
   groups?: Group[];
 }
@@ -88,7 +89,7 @@ export interface FolderItem {
   p: string; d: boolean; s?: number; m?: number; c?: string; mk?: string; ml?: string;
   a?: Analysis; st?: "add" | "mod" | "ren" | "pending"; ct?: number; cp?: Record<string, [CpState, string]>;
 }
-export interface Memo { p?: string; s?: number; m?: number; text?: string; trunc?: boolean; error?: string; pending?: boolean; more?: number }
+export interface Memo { p?: string; s?: number; m?: number; text?: string; trunc?: boolean; error?: string; pending?: boolean; slow?: boolean; more?: number }
 export interface FolderDest { id: string; label: string; enabled: boolean; state?: CpState; path: string }
 export interface Folder {
   root: string; group: string; label: string; path: string; items: FolderItem[]; events: Ev[]; exists: boolean; now: number;
