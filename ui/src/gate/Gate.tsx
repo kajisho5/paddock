@@ -12,6 +12,7 @@ import { LogButton } from "../components/Header";
 import { LogPane } from "../components/LogPane";
 import { AnaCard } from "../components/Folder";
 import { shellPinned, shellSetPinned } from "../lib/shell";
+import { usePoll } from "../lib/poll";
 import { openCfg } from "../components/Settings";
 import { netBadge, netOpen } from "../op/Net";
 import { OPEN, nasOpenAsk, opOpen } from "../op/Opener";
@@ -30,7 +31,7 @@ const GOT: { enabled: boolean; mine: Set<string>; upd: Record<string, number>; b
 let gotErrShown = "";
 async function gotLoad() {
   try {
-    const j: any = await api("/api/op/got"); GOT.enabled = !!j.enabled; GOT.mine = new Set(j.mine || []); GOT.upd = j.upd || {};
+    const j: any = await api("/api/op/got", undefined, { ms: 8000 }); GOT.enabled = !!j.enabled; GOT.mine = new Set(j.mine || []); GOT.upd = j.upd || {};
     const e = String(j.auto_err || "");
     if (e && e !== gotErrShown) toast("会場取得の目印を自動で置けませんでした：" + e, 9000);   // 自動で置けないときは知らせる（同じ内容は1回だけ）
     gotErrShown = e;
@@ -51,7 +52,7 @@ function gotOf(root: string, g: Group): { on: boolean; wait: boolean; upd: boole
 }
 async function stageLoad() {
   if (stPending) return; const w0 = stWrites;
-  try { const j: any = await api("/api/op/stage"); if (stPending || stWrites !== w0) return; STG.st = j.st || {}; STG.loaded = true; store.emit(); } catch { /* 古いサーバー */ }
+  try { const j: any = await api("/api/op/stage", undefined, { ms: 8000 }); if (stPending || stWrites !== w0) return; STG.st = j.st || {}; STG.loaded = true; store.emit(); } catch { /* 古いサーバー */ }
 }
 export function setStage(root: string, group: string, st: Stage | "") {
   const k = root + "|" + group; const n = { ...STG.st };
@@ -224,13 +225,13 @@ function copyOf(g: Group): { k: "ok" | "run" | "wait" | "bad" | "none"; t: strin
   if (st === "ok") return { k: "ok", t: isBYO(g) ? "DL済（バックアップ）" : "DL済" };
   if (st === "edited") return { k: "ok", t: "DL済（このPCで変更あり）" };
   const ps = g.cpp?.[mainDest()];
-  if (ps === "old" || st === "old") return { k: "run", t: "前の版あり・新しい版はまだ" };
+  if (ps === "old" || st === "old") return { k: "run", t: "差し替え待ち・前のバージョンで開けます", tip: "新しいバージョンはまだこのPCにありません。いま開くと、前のバージョンが開きます" };
   if (st === "copying") return { k: "run", t: "コピー中" };
   if (st === "err" || st === "off") return { k: "bad", t: CPL[st][0] };
   return { k: "wait", t: CPL[st]?.[0] || st };
 }
 
-/* このPCのコピーから開けるか：メインのコピー先の状態だけで決める（バックアップへのコピー中・差し替えの受信中でも、前の版は開ける） */
+/* このPCのコピーから開けるか：メインのコピー先の状態だけで決める（バックアップへのコピー中・差し替えの受信中でも、前のバージョンは開ける） */
 const OPENABLE = ["ok", "edited", "old"];
 /* 開けるか：発表ファイルの状態で決める（大きな動画のコピー中・差し替えの受信中でも、コピー済みのスライドは開ける）。サーバーの判定と同じ */
 const canOpen = (g: Group) => { const st = (g.cpp || g.cp)?.[mainDest()]; return hasData(g) && !!st && OPENABLE.includes(st); };
@@ -329,12 +330,14 @@ function curSes(M: Model): Ses | null {
 /* ---------------------------------------------------------------- 画面 */
 export function GateApp() {
   const s = useApp(); const M = build();
-  useEffect(() => { const f = () => { stageLoad(); gotLoad(); }; f(); const t = window.setInterval(f, 3000); return () => clearInterval(t); }, []);
+  usePoll(stageLoad, 3000);   // バックアップPCとそろえているときも数秒で反映
+  usePoll(gotLoad, 3000);
   /* 新しいバージョンの用意ができたら1回だけ知らせる（入れ替えは次の起動のとき） */
-  useEffect(() => {
-    let shown = ""; const f = () => api<any>("/api/op/update").then((u) => { if (u.ready && u.ready !== shown) { shown = u.ready; toast("PADDOCK GATE の新しいバージョン v" + u.ready + " の用意ができました。次に起動したときに入れ替わります（［設定］→［詳細］→ アップデート から今すぐ入れ替えることもできます）", 10000); } }).catch(() => {});
-    const t0 = window.setTimeout(f, 5000); const t = window.setInterval(f, 60000); return () => { clearTimeout(t0); clearInterval(t); };
-  }, []);   // バックアップPCとそろえているときも数秒で反映
+  const updShown = useRef("");
+  usePoll(async () => {
+    const u: any = await api("/api/op/update", undefined, { ms: 8000 });
+    if (u.ready && u.ready !== updShown.current) { updShown.current = u.ready; toast("PADDOCK GATE の新しいバージョン v" + u.ready + " の用意ができました。次に起動したときに入れ替わります（［設定］→［詳細］→ アップデート から今すぐ入れ替えることもできます）", 10000); }
+  }, 60000, 5000);
   const ses = M ? curSes(M) : null;
   const [menu, setMenu] = useState<{ x: number; y: number; g: string; s?: string } | null>(null);
   useEffect(() => { setMenu(null); }, [ses?.key, M?.day, s.q]);
@@ -494,7 +497,7 @@ function Side({ M, ses, onMenu }: { M: Model | null; ses: Ses | null; onMenu: (x
     catch (e: any) { toast(e.message, 6000); }
   };
   return <aside className="gside">
-    <div className="gws"><img src={APP_ICON} alt="" width={20} height={20} /><b>PADDOCK GATE</b><span className="sub" title={rootTip(M)}>{M && <i className={"pc " + (M.r.online === false ? "bad" : M.r.online ? "ok" : "run")} />}{venue}</span></div>
+    <div className="gws"><img src={APP_ICON} alt="" width={20} height={20} /><b>PADDOCK GATE</b><span className="sub" title={rootTip(M)}>{M && <i className={"pc " + (M.r.online === false ? "bad" : M.r.online && !M.r.stall ? "ok" : "run")} />}{venue}</span></div>
     <div className="gsearch"><Icon n="search" /><input id="q" type="text" aria-label="演者・セッションを検索" placeholder="演者・セッションを検索" autoComplete="off" value={s.q}
       onChange={(e) => { s.q = e.target.value; s.emit(); }} onKeyDown={(e) => { if (e.key === "Escape") { s.q = ""; s.emit(); (e.target as HTMLInputElement).blur(); } }} />
       {s.q && <button className="x" title="検索をやめる（Esc）" onClick={() => { s.q = ""; s.emit(); }}><Icon n="x" /></button>}</div>
@@ -528,7 +531,7 @@ function Side({ M, ses, onMenu }: { M: Model | null; ses: Ses | null; onMenu: (x
 /* NAS（監視フォルダ）の状態：会場名にマウスを乗せると出す */
 function rootTip(M: Model | null) {
   if (!M) return ""; const r = M.r;
-  const st = !r.enabled ? "停止中" : r.online === false ? "接続できません" : r.online === null ? "確認中…" : r.pending ? "変化を確認中 " + r.pending : "監視中";
+  const st = !r.enabled ? "停止中" : r.online === false ? "接続できません" : r.stall ? "応答がありません（" + r.stall + "秒）" : r.online === null ? "確認中…" : r.pending ? "変化を確認中 " + r.pending : "監視中";
   return nfc(store.S!.op.venue || "") + "\n" + nfc(r.label) + "　" + st + (r.online ? `\n${(r.count || 0).toLocaleString()}件${r.scan_ms != null ? " · " + (r.scan_ms / 1000).toFixed(1) + "s" : ""}${r.last_scan ? " · " + hms(r.last_scan) : ""}` : "") + "\n" + r.path + (r.error ? "\n" + r.error : "") + (r.n_warns ? "\n読めないフォルダ " + r.n_warns + "件" : "");
 }
 
@@ -536,14 +539,15 @@ function rootTip(M: Model | null) {
 const PAIR: { info: any } = { info: null };
 function PairChip() {
   useApp();
-  useEffect(() => { const f = () => api<any>("/api/op/pair").then((j) => { PAIR.info = j; store.emit(); }).catch(() => {}); f(); const t = window.setInterval(f, 5000); return () => clearInterval(t); }, []);
+  usePoll(async () => { PAIR.info = await api<any>("/api/op/pair", undefined, { ms: 8000 }); store.emit(); }, 5000);
   const p = PAIR.info; if (!p || !p.enabled) return null;
   const ok = p.last_rx && Date.now() / 1000 - p.last_rx < 15;
-  return <button className={cx("gchip btn", !ok && "warnc")} onClick={() => openCfg()} title={(ok ? "バックアップPCと発表中・発表済みをそろえています" : "相手のPCから知らせが届いていません") + (p.err ? "\n" + p.err : "") + "\n相手: " + p.peer}>
-    <i className={"pc " + (ok ? "ok" : "run")} />{ok ? <>連携中<b>{p.rx_from}</b></> : <>連携先から応答なし</>}</button>;
+  const other = !ok && /別の会場/.test(p.err || "");   // 届いてはいるが、相手が別の日・会場を見ている
+  return <button className={cx("gchip btn", !ok && "warnc")} onClick={() => openCfg()} title={(ok ? "バックアップPCと発表中・発表済みをそろえています" : other ? "相手のPCとはつながっていますが、見ている日・会場が違うため、そろえていません" : "相手のPCから知らせが届いていません") + (p.err ? "\n" + p.err : "") + "\n相手: " + p.peer}>
+    <i className={"pc " + (ok ? "ok" : "run")} />{ok ? <>連携中<b>{p.rx_from}</b></> : other ? <>連携先は別の会場</> : <>連携先から応答なし</>}</button>;
 }
 
-/* Tauri 版の窓：常に最前面の切り替え（スライドを開くときは自動で外れ、GATE に戻ると戻る） */
+/* Tauri の窓：常に最前面の切り替え（スライドを開くときは自動で外れ、GATE に戻ると戻る） */
 const PIN: { v: boolean | null } = { v: null };
 function PinChip() {
   useApp();
@@ -566,6 +570,7 @@ function TopBar({ M, ses }: { M: Model | null; ses: Ses | null }) {
     {ses ? <><b className="st-t">{sesLabel(ses)}</b>{ses.t && <span className="st-tm">{fmtT(ses.t.s)}{ses.t.e != null ? "–" + fmtT(ses.t.e) : ""}</span>}</> : <b className="st-t">{M ? nfc(M.r.label) : "PADDOCK GATE"}</b>}
     {!store.conn && <span className="gchip bad">アプリに再接続中…</span>}
     {M && M.r.online === false && <span className="gchip bad" title={nfc(M.r.path) + (M.r.error ? "\n" + M.r.error : "")}><RIcon k="error" /><b>NASに接続できません</b>{M.r.last_scan ? <span>最終確認 {hms(M.r.last_scan).slice(0, 5)}・表示は古い可能性</span> : null}</span>}
+    {M && M.r.online !== false && !!M.r.stall && <span className="gchip warnc" title={"NASから返事が来ません（" + M.r.stall + "秒）。コピー済みのスライドは、このPCから開けます。\n" + nfc(M.r.path)}><i className="pc run" /><b>NASの応答がありません</b>{M.r.last_scan ? <span>最終確認 {hms(M.r.last_scan).slice(0, 5)}</span> : null}</span>}
     {M && ses && (() => { const lv = liveSes(M); return lv && lv.key !== ses.key ? <button className="gchip btn warnc" onClick={() => pickSes("", false)} title="自動で進行中のセッションを表示するように戻します">進行中のセッションではありません<b>進行中へ戻る</b></button> : null; })()}
     <span className="sp" />
     {ds.map((d) => {
@@ -832,13 +837,13 @@ function FileTable({ F }: { F: Folder }) {
   })}</tbody></table>;
 }
 
-/* 差し替えが届いた（発表中・次の人）：上に大きく。開いている前の版を閉じると新しい版に入れ替わる */
+/* 差し替えが届いた（発表中・次の人）：上に大きく。開いている前のバージョンを閉じると、新しいバージョンに入れ替わる */
 function ReplAlert({ M, a, close }: { M: Model; a: { key: string; who: string; role: string; n: number }; close: () => void }) {
   const g = gfind(M.r, a.key); if (!g) return null;
   const st = g.cp?.[mainDest()]; const ps = (g.cpp || g.cp)?.[mainDest()];
-  const msg = st === "busy" ? "PowerPoint などで開いている前の版を閉じると、新しい版に入れ替わります"
-    : ps === "ok" || ps === "edited" ? "新しい版はこのPCにコピー済みです。開いているなら開き直してください"
-      : "新しい版をコピーしています";
+  const msg = st === "busy" ? "PowerPoint などで開いている前のバージョンを閉じると、新しいバージョンに入れ替わります"
+    : ps === "ok" || ps === "edited" ? "新しいバージョンはこのPCにコピー済みです。開いているなら開き直してください"
+      : "新しいバージョンをコピーしています";
   return <div className="galert" role="alert"><RIcon k="error" /><div><b>差し替えが届きました：{a.role}の {a.who}（{a.n}回目）</b><span>{msg}</span></div>
     {(ps === "ok" || ps === "edited") && <button className="gb" onClick={() => { opOpen(M.r.id, g.key, "", "show"); close(); }}><Icon n="play" />開き直す</button>}
     <button className="gb icon" title="閉じる" onClick={close}><Icon n="x" /></button></div>;
@@ -868,7 +873,7 @@ function Loose({ r, ses }: { r: Root; ses: Ses }) {
   return <div className="gloose" id="gloose">
     <div className="lh"><Icon n="folder" />{ses.flat ? "そのほかのファイル（セッションのフォルダに直接）" : "セッションのフォルダに直接入っているファイル"}<span className="dim">（演者フォルダの外）</span></div>
     {ses.loose!.map(([name, size, , cp]) => {
-      const st = cp?.[md]; const ok = OPEN.settings.enabled && !!st && st !== "off";   // 開けるかはアプリが確かめる（差し替え中でも前の版があれば開く）
+      const st = cp?.[md]; const ok = OPEN.settings.enabled && !!st && st !== "off";   // 開けるかはアプリが確かめる（差し替え中でも前のバージョンがあれば開く）
       const done = !!st && OPENABLE.includes(st);
       const lb = !st ? "確認中" : CPL[st]?.[0] || st;
       return <div className="lf" key={name} data-f={name}>
@@ -926,12 +931,12 @@ function DetailBody({ F, r, g }: { F: Folder; r: Root; g: Group }) {
       </div>
     </div>
     {!canShow && g.files > 0 && <div className="gwhy">{!on ? "開けません：［設定］→「演者のスライドを開く」がオフです" : "開けません：" + (hasData(g) ? cp.t : "発表に使うファイルがありません（メモだけ）")}</div>}
-    {canShow && (g.cpp || g.cp)?.[mainDest()] === "old" && <div className="gwhy warn">前の版を開きます（新しい版はまだこのPCにありません）</div>}
+    {canShow && (g.cpp || g.cp)?.[mainDest()] === "old" && <div className="gwhy warn">前のバージョンを開きます（新しいバージョンはまだこのPCにありません）</div>}
     {byo && <div className="gbyo"><b>PC持込</b><span>{hasData(g) ? "本人のPCで発表します。入っているデータはバックアップです（本人のPCが使えないときに［バックアップを開く］）。" : "本人のPCで発表します。バックアップのデータは入っていません。"}</span></div>}
     {!F.exists && <div className="gwarn" role="alert"><RIcon k="error" /><div><div><b>NAS にこのフォルダが見つかりません</b><span>削除・名前変更された可能性があります。このPCにコピーしたファイルは消していません。</span></div></div></div>}
     {ws.length > 0 && <div className="gwarn" role="alert"><RIcon k="error" /><div>{ws.map((w, i) => <div key={i}><b>{w[0]}</b><span>{w[1]}</span></div>)}</div></div>}
     {memo.length > 0 && <><div className="sec">メモ</div>{memo.map((m, i) => <div key={i} className="gmemo"><small>{nfc(m.p)}</small>
-      {m.pending ? <span className="dim">受信中</span> : m.error != null ? <span className="dim">読めませんでした</span> : <pre>{m.text || "（空のファイル）"}</pre>}</div>)}</>}
+      {m.pending ? <span className="dim">受信中</span> : m.slow ? <span className="dim">読み込み中（NASの返事を待っています）</span> : m.error != null ? <span className="dim">読めませんでした</span> : <pre>{m.text || "（空のファイル）"}</pre>}</div>)}</>}
     {!!(fl.length > 0 || g.repl || g.ana) && <><div className="sec">会場での対応</div><div className="gmarks">
       {ops.length > 0 && <div className="g"><b>オペ</b>{ops.map((f) => <span key={f[0]} className="gt" data-k="op">{nfc(f[0])}</span>)}</div>}
       {!!(oth.length > 0 || g.repl || (g.ana && (g.ana.video || g.ana.coi || g.ana.auto))) && <div className="g"><b>ファイル</b>

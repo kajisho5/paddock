@@ -18,7 +18,7 @@ NASへの書き込みのルール
   ・一時ファイル（隠しファイル .swnr_～.part）に書き、読み直して内容（SHA-256）を照合してから、一瞬で置き換える。
   ・同じ名前のファイルが会場PCで開かれている（~$ の鍵ファイルがある／置き換えできない）ときは上書きしない。
   ・同じ内容のファイルがすでにあれば書き込まない。
-  ・上書きする前の版は、この受付PCに保存してから置き換える（保存できなければ置き換えない）。
+  ・上書きする前のバージョンは、この受付PCに保存してから置き換える（保存できなければ置き換えない）。
   ・受け取ったデータは、この受付PCにも残す（予備）。
 
 起動:
@@ -45,7 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 同梱Python�
 import sw_nas_watch as W  # noqa: E402
 
 APP_NAME = "PADDOCK SADDLE"
-VERSION = "1.6.21"
+VERSION = "1.6.22"
 DEFAULT_PORT = 8795
 RX_TMP = ".swnr_"                      # NASへ書く途中の一時ファイル（PADDOCK SCOUT は常に無視する）
 CHUNK = 1 << 20
@@ -700,7 +700,7 @@ class Rx:
                             shutil.copyfileobj(src, out, CHUNK)
                     except (OSError, W.UnsafeOpen) as e:
                         r.update(st="busy" if isinstance(e, OSError) and is_busy_error(e) else "err",
-                                 msg="前の版をこのPCに保存できないため置き換えません（%s）" % (W._err(e) if isinstance(e, OSError) else e))
+                                 msg="前のバージョンをこのPCに保存できないため置き換えません（%s）" % (W._err(e) if isinstance(e, OSError) else e))
                         return
                     r["backup"] = bak
             tmp = os.path.join(ddir, RX_TMP + secrets.token_hex(6) + ".part")
@@ -1591,14 +1591,14 @@ function rxTrayHtml(){const t=RX.tray;if(!t)return `<div class="rxtray"><div cla
   let h=`<div class="rxtray"><div class="th"><b>受け取ったデータ（このPCのトレイ）</b><span class="x">${t.files.length}ファイル · ${fmtSize(t.total)}</span><span style="flex:1"></span><button class="ghost" data-act="clear" ${busy?"disabled":""}>${IC.x}トレイを空にする</button></div><table>`;
   h+=t.files.map(f=>{const off=RX.excl.has(f.rel);const ex=strip?f.exists_strip:f.exists;const shown=strip?f.rel.split("/").slice(1).join("/"):f.rel;
     const segs=shown.split("/");const nm=segs.pop();
-    return `<tr class="${off?"off":""}"><td style="width:30px"><input type="checkbox" data-inc="${esc(f.rel)}" ${off?"":"checked"} ${busy?"disabled":""}></td><td class="nm">${segs.length?`<span class="p">${esc(nfc(segs.join("/")))}/</span>`:""}${esc(nfc(nm))}</td><td><span class="chip c-${esc(f.c)}">${esc(f.c)}</span></td><td class="num">${fmtSize(f.size)}</td><td class="tg">${rxChips(f)}${ex?`<span class="tag t-repl" title="NASに同じ名前のファイルがあります。前の版をこのPCに保存してから置き換えます（同じ内容なら書き込みません）">差し替え</span>`:""}</td><td style="width:34px"><button class="ghost rm" data-rm="${esc(f.rel)}" title="トレイから外す" ${busy?"disabled":""}>${IC.x}</button></td></tr>`}).join("");
+    return `<tr class="${off?"off":""}"><td style="width:30px"><input type="checkbox" data-inc="${esc(f.rel)}" ${off?"":"checked"} ${busy?"disabled":""}></td><td class="nm">${segs.length?`<span class="p">${esc(nfc(segs.join("/")))}/</span>`:""}${esc(nfc(nm))}</td><td><span class="chip c-${esc(f.c)}">${esc(f.c)}</span></td><td class="num">${fmtSize(f.size)}</td><td class="tg">${rxChips(f)}${ex?`<span class="tag t-repl" title="NASに同じ名前のファイルがあります。前のバージョンをこのPCに保存してから置き換えます（同じ内容なら書き込みません）">差し替え</span>`:""}</td><td style="width:34px"><button class="ghost rm" data-rm="${esc(f.rel)}" title="トレイから外す" ${busy?"disabled":""}>${IC.x}</button></td></tr>`}).join("");
   h+=`</table>`;
   if(t.warn&&t.warn.length)h+=`<ul class="rxwarn">${t.warn.map(w=>`<li class="${w.lv}">${w.lv==="bad"?"⚠ ":w.lv==="warn"?"! ":"・"}${esc(w.msg)}</li>`).join("")}</ul>`;
   if(miss){const s=rxSel(),r=rootById(s.root);const opts=(r&&r.groups||[]).filter(g=>g.key&&g.key!==s.group).sort((a,b)=>cmpPath(a.key,b.key));
     h+=`<div class="rxgo"><select id="rxMoveTo" style="max-width:420px"><option value="">移す先の演者を選ぶ…</option>${opts.map(g=>`<option value="${esc(g.key)}">${esc(nfc(g.key.split("/").join(" › ")))}</option>`).join("")}</select><button data-act="move" ${busy?"disabled":""}>別の演者へ移す</button></div></div>`;return h}
   h+=`<div class="rxgo"><button class="pri big" data-act="commit" ${busy||!inc.length?"disabled":""}>${IC.check2}${rep?"差し替えて受付する":"受付する"}（NASの演者フォルダへ ${inc.length}ファイル · ${fmtSize(size)}）</button>`;
   if(t.top)h+=`<label title="ドロップしたフォルダの名前を付けずに、中身だけを演者フォルダへ入れます"><input type="checkbox" data-act="strip" ${RX.strip?"checked":""} ${busy?"disabled":""}>「${esc(nfc(t.top))}」フォルダの中身だけ入れる</label>`;
-  if(rep)h+=`<span class="note">同じ名前のファイル ${rep}件 は差し替えます（前の版はこのPCに保存）</span>`;
+  if(rep)h+=`<span class="note">同じ名前のファイル ${rep}件 は差し替えます（前のバージョンはこのPCに保存）</span>`;
   h+=`</div></div>`;return h}
 const RXST={ok:"書き込み済み",replaced:"差し替え済み",same:"同じ内容",busy:"使用中",err:"エラー",skip:"中止"};
 function rxResHtml(){const r=RX.res;if(!r)return"";const c=r.count;const bad=c.busy+c.err+c.skip;
@@ -1761,9 +1761,9 @@ const _rcfg=renderCfg;renderCfg=function(){_rcfg();
   if(foot&&!$("#rxSet")){const d=document.createElement("div");d.id="rxSet";
     d.innerHTML=`<h3>受付</h3><div class="checks" style="flex-direction:column;gap:8px">
       <label><input type="checkbox" id="rxVerify" ${st.verify?"checked":""}>NASへ書き込んだあと、読み直して内容を照合する（おすすめ）</label>
-      <label><input type="checkbox" id="rxKeep" ${st.keep_local?"checked":""}>受け取ったデータと、差し替える前の版をこのPCにも残す（おすすめ。オフのときは差し替え前の版を残さずに置き換えます）</label></div>
+      <label><input type="checkbox" id="rxKeep" ${st.keep_local?"checked":""}>受け取ったデータと、差し替える前のバージョンをこのPCにも残す（おすすめ。オフのときは差し替え前のバージョンを残さずに置き換えます）</label></div>
       <div class="grid2" style="margin-top:10px"><span>受付PCの名前</span><input type="text" id="rxPc" value="${esc(st.pc_name||"")}" placeholder="例: 受付1"></div>
-      <p class="hint">受付履歴に記録されます。保存先: <span class="mono">${esc(RX.data||"")}</span>（received＝受け取ったデータ、backup＝差し替え前の版）</p>
+      <p class="hint">受付履歴に記録されます。保存先: <span class="mono">${esc(RX.data||"")}</span>（received＝受け取ったデータ、backup＝差し替え前のバージョン）</p>
       <div class="grid2" style="margin-top:10px"><span>目印画像のフォルダ</span><span style="display:flex;gap:6px;min-width:0"><input type="text" id="rxFlagDir" value="${esc(st.flag_dir||"")}" placeholder="例: \\\\192.168.0.10\\share\\目印" style="flex:1;min-width:0"><button class="ghost" id="rxFlagPick" type="button">選ぶ…</button></span></div>
       <p class="hint">現場で使っている目印の元画像（00_受付済.jpg 〜 18_発表終了.jpg など）を入れたフォルダを指定すると、受付パネルから目印を付けたり外したりできます。画像はそのままコピーします（アプリが画像を作ることはありません）。</p>
       <div class="checks" style="flex-direction:column;gap:8px;margin-top:6px"><label><input type="checkbox" id="rxAuto" ${st.auto_recv!==false?"checked":""}>受付したとき、「受付済」の目印画像を演者フォルダへ入れる（フォルダだけで確認している人にも受付済みが分かるように。すでに受付済・会場取得・発表終了の目印があれば入れません）</label></div>`;

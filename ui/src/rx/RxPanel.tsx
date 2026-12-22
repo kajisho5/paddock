@@ -90,7 +90,7 @@ function RxTray() {
       return <tr key={f.rel} className={off ? "off" : ""}>
         <td style={{ width: 30 }}><input type="checkbox" checked={!off} disabled={busy} onChange={(e) => { if (e.target.checked) RX.excl.delete(f.rel); else RX.excl.add(f.rel); store.emit(); }} /></td>
         <td className="nm">{segs.length > 0 && <span className="p">{nfc(segs.join("/"))}/</span>}{nfc(nm)}</td><td><span className={"chip c-" + f.c}>{f.c}</span></td><td className="num">{fmtSize(f.size)}</td>
-        <td className="tg"><RxChips f={f} />{ex && <Tag t="repl" title="NASに同じ名前のファイルがあります。前の版をこのPCに保存してから置き換えます（同じ内容なら書き込みません）">差し替え</Tag>}</td>
+        <td className="tg"><RxChips f={f} />{ex && <Tag t="repl" title="NASに同じ名前のファイルがあります。前のバージョンをこのPCに保存してから置き換えます（同じ内容なら書き込みません）">差し替え</Tag>}</td>
         <td style={{ width: 34 }}><button className="ghost rm icon" title="トレイから外す" disabled={busy} onClick={async () => { try { await api("/api/rx/remove", { root: sel.root, group: sel.group, rels: [f.rel] }); RX.excl.delete(f.rel); await rxLoad(); } catch (e: any) { toast(e.message, 5000); } }}><Icon n="x" /></button></td></tr>;
     })}</tbody></table>
     {t.warn && t.warn.length > 0 && <ul className="rxwarn">{t.warn.map((w, i) => <li key={i} className={w.lv}>{w.msg}</li>)}</ul>}
@@ -100,7 +100,7 @@ function RxTray() {
       : <div className="rxgo"><button className="pri big" disabled={busy || !inc.length} onClick={() => { RX.res = null; rxStart("/api/rx/commit", { root: sel.root, group: sel.group, strip_top: !!(t.top && RX.strip), exclude: [...RX.excl] }); }}>
         <Icon n="check2" />{rep ? "差し替えて受付する" : "受付する"}（NASの演者フォルダへ {inc.length}ファイル · {fmtSize(size)}）</button>
         {t.top && <label title="ドロップしたフォルダの名前を付けずに、中身だけを演者フォルダへ入れます"><input type="checkbox" checked={RX.strip} disabled={busy} onChange={(e) => { RX.strip = e.target.checked; store.emit(); }} />「{nfc(t.top)}」フォルダの中身だけ入れる</label>}
-        {rep > 0 && <span className="note">同じ名前のファイル {rep}件 は差し替えます（前の版はこのPCに保存）</span>}</div>}
+        {rep > 0 && <span className="note">同じ名前のファイル {rep}件 は差し替えます（前のバージョンはこのPCに保存）</span>}</div>}
   </div>;
 }
 const RXST: Record<string, string> = { ok: "書き込み済み", replaced: "差し替え済み", same: "同じ内容", busy: "使用中", err: "エラー", skip: "中止" };

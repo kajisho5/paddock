@@ -72,7 +72,7 @@ export function BoardPane() {
       {!S.roots.length ? <EmptyState title="監視フォルダがありません">［設定］から学会名フォルダを追加してください。</EmptyState>
         : !cols.length ? <EmptyState icon="search" title="該当なし">検索の文字や絞り込みを変えてください。</EmptyState>
           : cols.map((c) => "empty" in c
-            ? <section key={"e" + c.r.id} className="col" data-col={c.r.id + "|"} style={{ ["--vc" as any]: VPAL_[c.ri % VPAL_.length] }}><div className="vh"><div className="n"><Icon n="building" /><span className="vn">{nfc(c.r.label)}</span></div></div>
+            ? <section key={"e" + c.r.id} className="vcol" data-col={c.r.id + "|"} style={{ ["--vc" as any]: VPAL_[c.ri % VPAL_.length] }}><div className="vh"><div className="n"><Icon n="building" /><span className="vn">{nfc(c.r.label)}</span></div></div>
               <div className="list"><div className="empty">{c.r.online === false ? "接続できません" : c.r.online == null ? "確認中…" : "演者フォルダがありません"}</div></div></section>
             : <Column key={c.key} c={c} filtering={filtering} DAYS={DAYS} TD={TD} sesKeysAll={sesKeysAll} />)}
     </div>
@@ -116,7 +116,7 @@ function Column({ c, filtering, DAYS, TD, sesKeysAll }: { c: Col; filtering: boo
   const live = tl.find((z) => STS.get(z.key)!.st === "live"), nx = tl.find((z) => STS.get(z.key)!.st === "next");
   const nm = (z: { key: string }) => nfc(sessions.get(z.key)!.ses.split("/").pop());
   const allF = fks.length > 0 && fks.every(isFold);
-  return <section className="col" data-col={c.key} style={{ ["--vc" as any]: c.vc }}>
+  return <section className="vcol" data-col={c.key} style={{ ["--vc" as any]: c.vc }}>
     <div className="vh">
       <div className="n"><Icon n="building" /><span className="vn" title={nfc(c.vname)}>{nfc(c.vname)}</span>{vun > 0 && <span className="badge" title="未確認の演者">{vun}</span>}
         {fks.length > 0 && !filtering && <button className="ghost cf icon" title={`この会場のセッションを${allF ? "すべて開く" : "すべて閉じる"}`} onClick={() => setFoldMany(fks, !allF)}><Icon n={allF ? "expand" : "collapse"} /></button>}</div>
@@ -153,7 +153,7 @@ function BRow({ r, g }: { r: Root; g: Group }) {
 function revealInBoard(row: HTMLElement) {
   row.scrollIntoView({ block: "nearest", inline: "nearest" });
   const bd = document.getElementById("board"); if (!bd) return;
-  const c = (row.closest(".col") as HTMLElement) || row; const br = bd.getBoundingClientRect();
+  const c = (row.closest(".vcol") as HTMLElement) || row; const br = bd.getBoundingClientRect();
   const center = document.getElementById("center");
   const lim = store.drawer && center ? innerWidth - center.offsetWidth - 12 : br.right - 12, rr = c.getBoundingClientRect();
   if (rr.right > lim) bd.scrollLeft += Math.ceil(rr.right - lim);
@@ -167,7 +167,7 @@ function Nav({ cols, boardRef, navRef }: { cols: Col[]; boardRef: React.RefObjec
     const over = bd.scrollWidth > bd.clientWidth + 4 && cols.length > 1; nv.classList.toggle("on", over); if (!over) return;
     const br = bd.getBoundingClientRect(); const center = document.getElementById("center");
     const lim = store.drawer && center ? Math.min(br.right, innerWidth - center.offsetWidth) : br.right;
-    const vis = new Set<string>(); bd.querySelectorAll<HTMLElement>(".col").forEach((c) => { const r = c.getBoundingClientRect(); if (r.right > br.left + 40 && r.left < lim - 40) vis.add(c.dataset.col || ""); });
+    const vis = new Set<string>(); bd.querySelectorAll<HTMLElement>(".vcol").forEach((c) => { const r = c.getBoundingClientRect(); if (r.right > br.left + 40 && r.left < lim - 40) vis.add(c.dataset.col || ""); });
     nv.querySelectorAll<HTMLElement>(".vchip").forEach((b) => b.classList.toggle("vis", vis.has(b.dataset.goto || "")));
     (nv.querySelector("#bPrev") as HTMLButtonElement).disabled = bd.scrollLeft <= 2;
     (nv.querySelector("#bNext") as HTMLButtonElement).disabled = bd.scrollLeft + bd.clientWidth >= bd.scrollWidth - 2;
@@ -189,13 +189,13 @@ function Nav({ cols, boardRef, navRef }: { cols: Col[]; boardRef: React.RefObjec
     window.addEventListener("resize", upd); document.addEventListener("keydown", onKey);
     return () => { bd.removeEventListener("scroll", onScroll); bd.removeEventListener("wheel", onWheel); window.removeEventListener("resize", upd); document.removeEventListener("keydown", onKey); };
   });
-  const scrollCols = (dir: number) => { const bd = boardRef.current; const c = bd?.querySelector(".col"); bd?.scrollBy({ left: dir * (c ? c.getBoundingClientRect().width + 12 : 300), behavior: "smooth" }); };
+  const scrollCols = (dir: number) => { const bd = boardRef.current; const c = bd?.querySelector(".vcol"); bd?.scrollBy({ left: dir * (c ? c.getBoundingClientRect().width + 12 : 300), behavior: "smooth" }); };
   return <div className="bnav" id="bnav" ref={navRef}>
     <button className="ghost nv icon" id="bPrev" title="前の会場へ（←キー）" onClick={() => scrollCols(-1)}><Icon n="chevL" /></button>
     <div className="chips" id="bchips">{cols.length > 1 && cols.map((c) => {
       const a = actv(c.full); const n = a.filter(isRecv).length, t = a.length, un = c.full.filter((g) => g.unread).length;
       return <button key={c.key} className="vchip" data-goto={c.key} style={{ ["--vc" as any]: c.vc }} title={nfc(c.vname) + " へ移動"} onClick={() => {
-        const bd = boardRef.current; const el = bd && [...bd.querySelectorAll<HTMLElement>(".col")].find((x) => x.dataset.col === c.key);
+        const bd = boardRef.current; const el = bd && [...bd.querySelectorAll<HTMLElement>(".vcol")].find((x) => x.dataset.col === c.key);
         if (bd && el) bd.scrollTo({ left: Math.max(0, el.offsetLeft - bd.offsetLeft - 16), behavior: "smooth" });
       }}><i />{nfc(c.vname)}<span className={cx("c", t && n === t && "done")}>{n}/{t}</span>{un > 0 && <span className="badge">{un}</span>}</button>;
     })}</div>

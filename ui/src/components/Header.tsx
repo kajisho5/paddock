@@ -13,7 +13,7 @@ import { netBadge, netOpen } from "../op/Net";
 
 /* 監視フォルダの状態。並びきらないときは「監視フォルダ 4」の1つにまとめ、クリックで一覧を出す */
 function rootInfo(r: Root) {
-  const st = !r.enabled ? ["", "停止中"] : r.online === false ? ["off", "接続できません"] : r.online === null ? ["busy", "確認中…"] : r.pending ? ["busy", "変化を確認中 " + r.pending] : ["on", "監視中"];
+  const st = !r.enabled ? ["", "停止中"] : r.online === false ? ["off", "接続できません"] : r.stall ? ["busy", "応答がありません"] : r.online === null ? ["busy", "確認中…"] : r.pending ? ["busy", "変化を確認中 " + r.pending] : ["on", "監視中"];
   const m = r.online ? `${(r.count || 0).toLocaleString()}件 · ${r.scan_ms != null ? (r.scan_ms / 1000).toFixed(1) + "s" : ""}${r.last_scan ? " · " + hms(r.last_scan) : ""}` : "";
   return { st, m };
 }
@@ -44,7 +44,7 @@ function Roots() {
   const chip = (r: Root) => {
     const { st, m } = rootInfo(r);
     const tip = nfc(r.label) + "　" + st[1] + (m ? "\n" + m : "") + "\n" + r.path + (r.error ? "\n" + r.error : "") + (r.n_warns ? "\n読めないフォルダ " + r.n_warns + "件" : "");
-    return <span key={r.id} className={cx("rchip", many && "compact", r.online === false && "off")} title={tip}>
+    return <span key={r.id} className={cx("rchip", many ? "compact" : "one", r.online === false && "off")} title={tip}>
       <span className={"dot " + st[0]} /><span className="t"><b>{nfc(r.label)}</b>{!many && " " + st[1]}</span>
       <span className="m">{many ? (r.online === false ? "接続できません" : r.online ? (r.count || 0).toLocaleString() + "件" : st[1]) : m}{r.n_warns ? " · 注意 " + r.n_warns : ""}</span></span>;
   };

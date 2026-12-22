@@ -7,7 +7,7 @@ import { refresh, store, toast, useApp } from "../store";
 import { Icon } from "./Icons";
 import { Modal } from "./Modal";
 import { Segmented } from "../design/ui";
-import { OpSection, opPrepare, opReady, OpSetupGuide } from "../op/OpSettings";
+import { OpSection, opPrepare, opReady, OpSetupGuide, pairSettingsSave } from "../op/OpSettings";
 import { OpenSettings, openSettingsSave } from "../op/Opener";
 import { RxSettings, rxSettingsSave } from "../rx/RxSettings";
 
@@ -67,8 +67,6 @@ function SettingsBody() {
     }
     setBusy(true); setErr("");
     try {
-      if (IS_OP) await openSettingsSave();
-      if (IS_RX) await rxSettingsSave();
       const body: any = JSON.parse(JSON.stringify(c));
       if (IS_OP) {
         if (body.op._dm) body.op.days = (body.op.days || []).filter((d: any) => d.label && d.venue.split("/")[1]).map((d: any) => ({ label: d.label, venue: d.venue }));
@@ -76,7 +74,9 @@ function SettingsBody() {
         delete body.op._dm;
       }
       if (body.op && String(body.op.root || "").startsWith("#")) body.op.root = "";   // 保存前の監視フォルダ（1つだけなら自動でそれを使う）
-      const j: any = await api("/api/config", body);
+      const j: any = await api("/api/config", body);   // 先に本体（問題があれば、ここで止まって何も変わらない）
+      if (IS_OP) { await openSettingsSave(); await pairSettingsSave(); }
+      if (IS_RX) await rxSettingsSave();
       closeModal();
       if (j.warnings && j.warnings.length) toast(j.warnings.join(" / "), 7000); else toast("保存しました");
       setTimeout(refresh, 300);
@@ -167,7 +167,7 @@ function SettingsBody() {
       if (!IS_OP) return <><h3>監視フォルダ</h3>{rootsMain}{rootsHint}{rest}</>;
       return <>
         <Segmented className="cfgtabs" label="設定の切り替え" value={tab} onChange={setTab} items={[
-          { v: "base", id: "tBase", label: "① 会場とコピー先" }, { v: "open", id: "tOpen", label: "スライドを開く" }, { v: "adv", id: "tAdv", label: "詳細" }]} />
+          { v: "base", id: "tBase", label: "会場とコピー先" }, { v: "open", id: "tOpen", label: "スライドを開く" }, { v: "adv", id: "tAdv", label: "詳細" }]} />
         <div className="tabpane" hidden={tab !== "base"}>
           {!opReady() && <OpSetupGuide />}
           <section className="stepcard"><h3><span className="stepn">1</span>NASの学会フォルダ</h3>

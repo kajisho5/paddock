@@ -17,7 +17,7 @@ export function openLoad() { return api<any>("/api/op/open/settings").then((j) =
 export async function opOpen(root: string, group: string, rel: string, how: "file" | "show" | "folder"): Promise<boolean> {
   if (!store.S?.local) { toast("開くのは、このアプリを動かしているPCでのみできます", 4000); return false; }
   try {
-    await shellBeforeOpen();   // Tauri 版：常に最前面を外して、開いた窓を前に出せるように
+    await shellBeforeOpen();   // Tauri の窓：常に最前面を外して、開いた窓を前に出せるように
     const j: any = await api("/api/op/open", { root, group, rel: rel || "", how });
     toast((j.what === "folder" ? "フォルダを開いています（" + j.dest + "）" : j.what === "show" ? "スライドショーで開いています: " + j.name + "（" + j.dest + "）" : "開いています: " + j.name + "（" + j.dest + "）") + (j.msg ? "\n" + j.msg : ""), j.msg ? 7000 : 3000);
     return true;
@@ -128,7 +128,7 @@ export function OpenSettings({ c }: { c: Config }) {
         <label><input type="radio" name="ooEnter" value="show" checked={st.enter === "show"} onChange={() => set({ enter: "show" })} />選んでいる演者の発表ファイルをスライドショーで開く</label>
         <label><input type="radio" name="ooEnter" value="now" checked={st.enter === "now"} onChange={() => set({ enter: "now" })} />選んでいる演者を発表中にする（Shift＋Enter はいつでも発表中にする）</label></span>
       <span>発表ファイルが2つ以上あるとき</span><span className="checks col">
-        <label><input type="radio" name="ooMulti" value="newest" checked={st.multi !== "folder"} onChange={() => set({ multi: "newest" })} />後から入ったほうを開く（差し替え版が後から届いたとき用。どちらか決められないときはフォルダ）</label>
+        <label><input type="radio" name="ooMulti" value="newest" checked={st.multi !== "folder"} onChange={() => set({ multi: "newest" })} />後から入ったほうを開く（差し替えが後から届いたとき用。どちらか決められないときはフォルダ）</label>
         <label><input type="radio" name="ooMulti" value="folder" checked={st.multi === "folder"} onChange={() => set({ multi: "folder" })} />フォルダを開く（どれを使うか目で選ぶ）</label></span>
     </div>
     <h3 style={{ marginTop: 18 }}>会場取得のチェック</h3>

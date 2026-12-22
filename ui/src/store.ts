@@ -244,7 +244,7 @@ function flushN() {
   }
   items.forEach((i) => {
     const x = i.x;
-    const n = new Notification((x.while_stopped ? "[停止中の変更] " : "") + (i.kind === "inc" ? "受信中: " : "") + (x.repl ? "【差し替え" + x.repl + "回目】" : "") + nfc(x.title),
+    const n = new Notification((x.while_stopped ? "[不在中の変更] " : "") + (i.kind === "inc" ? "受信中: " : "") + (x.repl ? "【差し替え" + x.repl + "回目】" : "") + nfc(x.title),
       { body: bodyOf(x), tag: i.tag, requireInteraction: !!S.ui.sticky, silent: !!S.ui.sound || !i.sound, ...({ renotify: i.re } as any) });
     n.onclick = (e) => {
       e.preventDefault(); window.focus();
@@ -301,11 +301,13 @@ export function selectGroup(root: string, group: string, auto?: boolean) {
 }
 export let folderScrollTop = false;
 export function consumeScrollTop() { const v = folderScrollTop; folderScrollTop = false; return v; }
+let folderCtl: AbortController | null = null;
 export async function loadFolder(scrollTop: boolean) {
   const sel = store.SEL; if (!sel) return; const want = sel.root + "|" + sel.group;
   let res: Folder;
-  try { res = await api<Folder>(`/api/folder?root=${enc(sel.root)}&group=${enc(sel.group)}`); }
-  catch (e: any) { if (!store.SEL || store.SEL.root + "|" + store.SEL.group !== want) return; store.F = null; store.folderErr = e.message; store.emit(); return; }
+  folderCtl?.abort(); const ctl = folderCtl = new AbortController();   // 返事の遅い前の読み込みは取り消す（通信をためない）
+  try { res = await api<Folder>(`/api/folder?root=${enc(sel.root)}&group=${enc(sel.group)}`, undefined, { ctl }); }
+  catch (e: any) { if (ctl.signal.aborted) { if (scrollTop) folderScrollTop = true; return; } if (!store.SEL || store.SEL.root + "|" + store.SEL.group !== want) return; store.F = null; store.folderErr = e.message; store.emit(); return; }
   if (!store.SEL || store.SEL.root + "|" + store.SEL.group !== want) return;   // 速く続けて選んだとき、前の演者の結果で上書きしない
   store.F = res; store.folderErr = ""; if (scrollTop) folderScrollTop = true; store.emit();
 }

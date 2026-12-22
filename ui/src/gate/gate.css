@@ -4,7 +4,7 @@
    - 状態の色：未受付=灰 / 受付済=青 / コピー中=黄 / 済み=藍 / 要確認=赤
    - 動かすのは transform と opacity だけ
    ============================================================ */
-:root[data-kind="operator"]{
+:root[data-theme="dark"][data-kind="operator"]{
   --g-bg:#08090A;--g-panel:#0F1011;--g-raise:#16171A;--g-hover:rgba(255,255,255,.04);--g-active:rgba(255,255,255,.08);--g-input:rgba(255,255,255,.02);
   --g-border:rgba(255,255,255,.08);--g-border-strong:rgba(255,255,255,.12);
   --g-text:#F7F8F8;--g-text-2:#8A8F98;--g-text-3:#62666D;
@@ -16,7 +16,7 @@
   --border:var(--g-border);--border2:var(--g-border-strong);--fg:var(--g-text);--fg2:#C9CCD1;--muted:var(--g-text-2);--dim:var(--g-text-2);
   --accent:var(--g-accent);--accent-fg:#06140D;--ring:var(--g-accent);--hdr:var(--g-panel);
 }
-.gate{display:grid;grid-template-columns:264px minmax(0,1fr) clamp(340px,26vw,460px);grid-template-rows:48px minmax(0,1fr);height:100vh;
+.gate{--g-det:clamp(340px,26vw,460px);display:grid;grid-template-columns:264px minmax(0,1fr) var(--g-det);grid-template-rows:48px minmax(0,1fr);height:100vh;
   background:var(--g-bg);color:var(--g-text);font:400 13px/1.45 var(--sans);font-variant-numeric:tabular-nums;position:relative;overflow:hidden}
 .gate ::selection{background:rgba(63,207,142,.35);color:#fff}
 .gate button{font-family:inherit}
@@ -201,7 +201,8 @@
 .gate .gb.sm{height:26px}.gate .gb.icon.sm{width:26px}
 .gate .gmore{overflow:hidden;white-space:nowrap;display:flex;align-items:center;justify-content:space-between;width:calc(100% - 32px);margin:14px 16px 0;height:34px;padding:0 10px;border:1px solid var(--g-border);border-radius:6px;color:var(--g-text-2);background:transparent;font:inherit}
 .gate .gmore:hover{background:var(--g-hover)}
-.gate .gmore svg{transition:transform var(--dur-2) var(--ease-out)}
+.gate .gmore>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.gate .gmore svg{flex:none;transition:transform var(--dur-2) var(--ease-out)}
 .gate .gmore.open svg{transform:rotate(90deg)}
 .ganalysis{padding:10px 16px 0;animation:fade-up var(--dur-2) var(--ease-out) both}
 .gate .ana{border-radius:8px}
@@ -234,8 +235,8 @@
 .gmenu .sep{height:1px;background:var(--g-border);margin:4px 0}
 
 /* ---- ログ（右から重ねて出す） ---- */
-.glog{position:absolute;right:12px;top:56px;bottom:12px;width:min(420px,92vw);z-index:50;display:flex}
-.gate .glog .log{display:flex;flex-direction:column;flex:1;min-width:0;background:var(--g-raise);border:1px solid var(--g-border-strong);border-radius:8px;box-shadow:var(--g-pop);animation:slide-left var(--dur-3) var(--ease-out) both;overflow:hidden}
+.glog{position:absolute;right:0;top:48px;bottom:0;width:var(--g-det);z-index:50;display:flex}
+.gate .glog .log{display:flex;flex-direction:column;flex:1;min-width:0;background:var(--g-panel);border:0;border-left:1px solid var(--g-border-strong);border-radius:0;animation:slide-left var(--dur-3) var(--ease-out) both;overflow:hidden}
 .gate .glog #bLogClose{display:inline-flex}
 
 .gate :focus-visible{outline:2px solid var(--g-accent);outline-offset:1px}
@@ -244,7 +245,18 @@
 /* 画面が広いとき（1920×1080 を 100% で使うとき）は少しだけ大きく */
 @media (min-width:1800px){.gate{zoom:1.08;height:calc(100vh / 1.08)}}
 /* 125% 表示（1536 幅）など、幅が足りないとき */
-@media (max-width:1360px){.gate{grid-template-columns:232px minmax(0,1fr) 320px}.gchip .gtrack{display:none}.gnow{gap:16px}}
+@media (max-width:1360px){.gate{--g-det:320px;grid-template-columns:232px minmax(0,1fr) var(--g-det)}.gchip .gtrack{display:none}.gnow{gap:16px}}
+/* 画面の半分に置いた窓・拡大率の高い画面：左右の欄を細くし、一覧の行は大事なもの（名前・状態）を必ず残す */
+@media (max-width:1120px){
+  .gate{--g-det:288px;grid-template-columns:200px minmax(0,1fr) var(--g-det)}
+  .gate .grow.grp{gap:8px;padding:0 12px}
+  .grow .rcv,.grow .grip,.gnow .keys,.gnow .who .no{display:none}
+  .grow .state{min-width:0}
+  .gate .grows .grow .nm{flex:0 1 auto}
+  .gnow{gap:12px}.gnow .who{font-size:16px}
+  .gate .who .gbadge-byo{height:22px;font-size:12px;padding:0 7px 0 5px;margin-left:8px}
+}
+@media (max-width:1010px){.gate{--g-det:264px;grid-template-columns:188px minmax(0,1fr) var(--g-det)}.gate .grows .grow .no,.gbar .st-tm{display:none}.gate .gfoot .gb:not(.icon){padding:0 8px}}
 
 @media (prefers-reduced-motion: reduce){
   .swap .swp.in,.grows,.grows.from-r,.grows.from-l,.gate .grow.a-new,.roll,.gt.a-new,.gchip.pop,.gate #bLog .badge,.gdet,.gwarn,.ganalysis,.gmenu,.gate .glog .log{animation:fade-in 140ms linear both!important}

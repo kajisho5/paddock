@@ -1,4 +1,4 @@
-/* Tauri 版の窓（PADDOCK GATE.exe）とのやりとり。ブラウザで開いているときは何もしない */
+/* Tauri の窓（PADDOCK GATE.exe）とのやりとり。ブラウザで開いているときは何もしない */
 type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 const inv = (): Invoke | null => {
   const t = (window as any).__TAURI__;

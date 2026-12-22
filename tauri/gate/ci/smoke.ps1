@@ -121,28 +121,51 @@ Copy-Item "$rt\shell.log", "$rt\last_run.log", "$rt\selftest.txt" $Out -ErrorAct
 # アップデートの入れ替え：エンジンが用意したもの（runtime_update）を、次の起動で入れ替えて起動し直す
 $env:PADDOCK_SELFTEST = ""
 $up = Join-Path $dir "runtime_update"
-$tmp = Join-Path $env:RUNNER_TEMP "upd_src"
-Remove-Item -Recurse -Force $tmp, $up -ErrorAction SilentlyContinue
-Expand-Archive $Zip $tmp
-New-Item -ItemType Directory -Force $up | Out-Null
-Move-Item (Join-Path $tmp "PADDOCK_GATE") (Join-Path $up "files")
-Set-Content (Join-Path $up "files\runtime\app\UPDATED.txt") "架空の新しいバージョン"
-Set-Content (Join-Path $up "ready.json") '{"version": "999.0.0"}'
+function Stage($mark) {   # エンジンが用意したのと同じ置き方をする
+  $tmp = Join-Path $env:RUNNER_TEMP "upd_src"
+  Remove-Item -Recurse -Force $tmp, $up -ErrorAction SilentlyContinue
+  Expand-Archive $Zip $tmp
+  New-Item -ItemType Directory -Force $up | Out-Null
+  Move-Item (Join-Path $tmp "PADDOCK_GATE") (Join-Path $up "files")
+  Set-Content (Join-Path $up "files\runtime\app\$mark") "架空の新しいバージョン"
+  Set-Content (Join-Path $up "ready.json") '{"version": "999.0.0"}'
+}
+function Quit($when) {
+  $key = (Get-Content "$rt\shell.key" -Raw).Trim()
+  try { Invoke-WebRequest -UseBasicParsing -Method POST -Headers @{ "X-SW-Shell" = $key } -ContentType "application/json" -Body "{}" http://127.0.0.1:8797/api/shell/quit | Out-Null } catch { Bad "終了を頼めない（$when）: $_" }
+  for ($i = 0; $i -lt 30 -and ((Count "PADDOCK_GATE") + (Count "PADDOCK_GATE_core")) -gt 0; $i++) { Start-Sleep 1 }
+}
+Stage "UPDATED.txt"
 $dataBefore = Get-ChildItem $dir -Directory | Where-Object { $_.Name -like "*_data" } | ForEach-Object { $_.Name }
 Start-Process $exe | Out-Null
 $v = ""
 for ($i = 0; $i -lt 90 -and -not ($v -match "PADDOCK GATE"); $i++) { Start-Sleep 1; $v = Ping }
 if ($v -match "PADDOCK GATE") { Ok "入れ替えて起動し直した $v" } else { Bad "アップデートのあと起動しない" }
 if (Test-Path (Join-Path $rt "app\UPDATED.txt")) { Ok "runtime が新しいものに入れ替わった" } else { Bad "runtime が入れ替わっていない" }
-if (-not (Test-Path (Join-Path $dir "PADDOCK_GATE.exe.prev")) -and -not (Test-Path (Join-Path $dir "runtime_prev"))) { Ok "前の exe・runtime を片付けた" } else { Bad "前の exe・runtime が残っている" }
+# 画面まで出たのを確かめてから、前のものを片付ける
+for ($i = 0; $i -lt 60 -and ((Test-Path (Join-Path $dir "PADDOCK_GATE.exe.prev")) -or (Test-Path (Join-Path $dir "runtime_prev"))); $i++) { Start-Sleep 1 }
+if (-not (Test-Path (Join-Path $dir "PADDOCK_GATE.exe.prev")) -and -not (Test-Path (Join-Path $dir "runtime_prev"))) { Ok "動いたのを確かめて、前の exe・runtime を片付けた（$i 秒）" } else { Bad "前の exe・runtime が残っている" }
 if (-not (Test-Path $up)) { Ok "用意したものを片付けた" } else { Bad "runtime_update が残っている" }
 if (Test-Path (Join-Path $rt "shell.json")) { Ok "最前面の設定を引き継いだ" } else { Write-Host "（shell.json は元から無し）" }
 $dataAfter = Get-ChildItem $dir -Directory | Where-Object { $_.Name -like "*_data" } | ForEach-Object { $_.Name }
 if ("$dataBefore" -eq "$dataAfter" -and "$dataAfter") { Ok "設定・記録のフォルダはそのまま（$dataAfter）" } else { Bad "設定・記録のフォルダが変わった（$dataBefore → $dataAfter）" }
 if ((Get-Content "$rt\shell.log" -Raw) -match "\[update\].*入れ替えました") { Ok "入れ替えの記録がある" } else { Bad "入れ替えの記録が無い" }
 if ((Count "PADDOCK_GATE") -eq 1) { Ok "入れ替えのあとも窓は1つ" } else { Bad "入れ替えのあと窓が $(Count 'PADDOCK_GATE') 個" }
-$key = (Get-Content "$rt\shell.key" -Raw).Trim()
-try { Invoke-WebRequest -UseBasicParsing -Method POST -Headers @{ "X-SW-Shell" = $key } -ContentType "application/json" -Body "{}" http://127.0.0.1:8797/api/shell/quit | Out-Null } catch { Bad "終了を頼めない（入れ替えのあと）: $_" }
-for ($i = 0; $i -lt 30 -and ((Count "PADDOCK_GATE") + (Count "PADDOCK_GATE_core")) -gt 0; $i++) { Start-Sleep 1 }
+Quit "入れ替えのあと"
 Copy-Item "$rt\shell.log" (Join-Path $Out "shell_after_update.log") -ErrorAction SilentlyContinue
+
+# 動かない新しいバージョンに入れ替わったとき：前のバージョンに自動で戻る
+Stage "BROKEN.txt"
+Set-Content (Join-Path $up "files\runtime\app\sw_nas_operator.pyc") "こわれたファイル"
+Start-Process $exe | Out-Null
+$v = ""
+for ($i = 0; $i -lt 150 -and -not ($v -match "PADDOCK GATE"); $i++) { Start-Sleep 1; $v = Ping }
+if ($v -match "PADDOCK GATE") { Ok "動かないバージョンから戻って起動した（$i 秒）" } else { Bad "動かないバージョンに入れ替わったまま起動しない" }
+if ((Test-Path (Join-Path $rt "app\UPDATED.txt")) -and -not (Test-Path (Join-Path $rt "app\BROKEN.txt"))) { Ok "runtime が前のものに戻った" } else { Bad "runtime が前のものに戻っていない" }
+if ((Get-Content "$rt\update_failed.txt" -Raw -Encoding utf8 -ErrorAction SilentlyContinue) -match "前のバージョンに戻しました") { Ok "戻した理由の記録がある" } else { Bad "戻した理由の記録が無い" }
+if (Test-Path "$rt\update_skip.json") { Ok "同じバージョンを自動で入れ直さない" } else { Bad "update_skip.json が無い" }
+if ((Count "PADDOCK_GATE") -eq 1) { Ok "戻したあとも窓は1つ" } else { Bad "戻したあと窓が $(Count 'PADDOCK_GATE') 個" }
+Shot "4-rollback"
+Quit "戻したあと"
+Copy-Item "$rt\shell.log" (Join-Path $Out "shell_after_rollback.log") -ErrorAction SilentlyContinue
 exit $fail

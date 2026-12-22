@@ -8,3 +8,5 @@ dist/
 tauri/gate/target/
 tauri/gate/gen/
 ppt.ps1
+tests/update_rs/target/
+tests/update_rs/Cargo.lock

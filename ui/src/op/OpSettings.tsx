@@ -7,6 +7,7 @@ import { copyText, nfc } from "../lib/util";
 import { OPON, store, toast } from "../store";
 import { Icon } from "../components/Icons";
 import { netOpen } from "./Net";
+import { usePoll } from "../lib/poll";
 
 export const opReady = () => OPON();
 export let OP_DEST = "";   // コピー先の初期値（デスクトップ\講演資料）
@@ -24,8 +25,7 @@ export function opPrepare(c: Config, defDest = "") {
 /* アップデート：新しいバージョンを裏で取ってきて、次の起動（または［終了して入れ替える］）で入れ替える */
 function UpdateSettings() {
   const [u, setU] = useState<any>(null); const [busy, setBusy] = useState(false);
-  const load = () => api<any>("/api/op/update").then(setU).catch(() => {});
-  useEffect(() => { load(); const t = window.setInterval(load, 3000); return () => clearInterval(t); }, []);
+  usePoll(() => api<any>("/api/op/update", undefined, { ms: 8000 }).then(setU), 3000);
   if (!u) return null;
   const post = async (b: any) => { setBusy(true); try { setU(await api<any>("/api/op/update", b)); } catch (e: any) { toast(e.message, 7000); } setBusy(false); };
   const apply = async () => {
@@ -47,13 +47,22 @@ function UpdateSettings() {
     </div></>;
 }
 
+/* バックアップPCとの連携：まだ保存していない変更（下の［保存］でもいっしょに保存する） */
+let pairDraft: { enabled: boolean; peer: string; code?: string } | null = null;
+export async function pairSettingsSave() {
+  if (!pairDraft) return;
+  await api("/api/op/pair", pairDraft); pairDraft = null;
+}
 /* メインPCとバックアップPCで「発表中・発表済み」をそろえる */
 function PairSettings() {
   /* p＝いまの状態（数秒ごとに読み直す）、f＝入力中の値（読み直しで上書きしない。保存したときだけ入れ替える） */
   const [p, setP] = useState<any>(null); const [f, setF] = useState<{ enabled: boolean; peer: string } | null>(null);
   const [code, setCode] = useState(""); const [busy, setBusy] = useState("");
-  const load = () => api<any>("/api/op/pair").then((j) => { setP(j); setF((x) => x || { enabled: !!j.enabled, peer: j.peer || "" }); }).catch(() => {});
-  useEffect(() => { load(); const t = window.setInterval(load, 4000); return () => clearInterval(t); }, []);
+  const load = () => api<any>("/api/op/pair", undefined, { ms: 8000 }).then((j) => { setP(j); setF((x) => x || { enabled: !!j.enabled, peer: j.peer || "" }); }).catch(() => {});
+  usePoll(load, 4000);
+  const dirty = !!p && !!f && (f.enabled !== !!p.enabled || f.peer.trim() !== (p.peer || "") || !!code);
+  useEffect(() => { pairDraft = dirty && f ? { enabled: f.enabled, peer: f.peer, code: code || undefined } : null; });
+  useEffect(() => () => { pairDraft = null; }, []);
   if (!p || !f) return null;
   const save = async (over: any = {}) => {
     setBusy("save");
@@ -66,7 +75,7 @@ function PairSettings() {
   return <><h3>バックアップPCと発表中をそろえる</h3>
     <p className="hint" style={{ margin: "0 0 8px" }}>メインPCとバックアップPCの両方で設定すると、片方で［次の人へ］や「発表中にする」をしたとき、もう片方も同じ人になります。送るのは「どの演者を発表中・発表済みにしたか」だけです（NAS には触りません）。2台とも同じ会場・同じ合言葉にしてください。</p>
     <div className="grid2" id="pairSet">
-      <span>そろえる</span><span><label className="lbl"><input type="checkbox" id="pairOn" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />このPCで使う</label>{f.enabled !== !!p.enabled && <span className="hint">　［連携を保存］で反映します</span>}</span>
+      <span>そろえる</span><span><label className="lbl"><input type="checkbox" id="pairOn" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />このPCで使う</label>{dirty && <span className="hint">　まだ保存していません（［連携を保存］か、下の［保存］で反映します）</span>}</span>
       <span>相手のPC</span><span><input type="text" id="pairPeer" value={f.peer} placeholder="BACKUP-PC または 192.168.0.12" onChange={(e) => setF({ ...f, peer: e.target.value })} /> <span className="hint">このPCは「{p.me}」</span></span>
       <span>合言葉</span><span><input type="text" id="pairCode" value={code} placeholder={p.code_set ? "（設定済み。変えるときだけ入れる）" : "6文字以上。2台で同じもの"} onChange={(e) => setCode(e.target.value)} /></span>
       <span /><span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -166,8 +175,8 @@ export function OpSection({ c, up, part }: { c: Config; up: () => void; part: "v
     <p className="hint">コピーの決まり（安全のため）<br />
       ・コピー先には、会場より下（セッション／演者フォルダ）を同じ構成で作ります。<br />
       ・<b>NASには一切書き込みません</b>（読むだけ）。受信中の演者フォルダはコピーせず、NAS上で開かれているファイルにも触れません。<br />
-      ・コピー先で<b>開かれているファイル（発表中など）は上書きしません</b>。閉じられてから新しい版に差し替えます。<br />
-      ・差し替えた旧版はコピー先の「_差し替え前」フォルダに残します。<b>コピー先のファイルを消すことはありません</b>（NAS側で消えても残します）。<br />
+      ・コピー先で<b>開かれているファイル（発表中など）は上書きしません</b>。閉じられてから新しいバージョンに差し替えます。<br />
+      ・差し替える前のバージョンは、コピー先の「_差し替え前」フォルダに残します。<b>コピー先のファイルを消すことはありません</b>（NAS側で消えても残します）。<br />
       ・コピー先で編集したファイルは、NAS側が更新されない限り上書きしません。</p>
     <UpdateSettings />
     <PairSettings />
