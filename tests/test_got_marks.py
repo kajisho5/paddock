@@ -73,6 +73,30 @@ class GotMarks(unittest.TestCase):
         until(lambda: ROOT + "|" + b in g.got.get()["upd"], what="更新あり")
         self.assertFalse(self.mark(b))
 
+    def test_auto_restores_marks_lost_by_day_switch(self):
+        """v1.12.22 までの日の切り替えで消えた目印（「更新あり」だけが残り、データは置いたときのまま）を、自動で置き直す"""
+        a = "第1会場/S01/001_架空A"
+        self.t.talk(a)
+        g = self.t.gate(settings=AUTO)
+        until(lambda: self.mark(a) and g.got.get()["mine"], what="目印")
+        with g.got.io, g.got.lock:
+            g.got.mine.clear()
+            os.remove(self.t.path(a + "/" + MARK))
+            g.got.upd[ROOT + "|" + a] = time.time()
+        until(lambda: self.mark(a), what="置き直し")
+        until(lambda: g.got.get()["upd"] == {}, what="「更新あり」が消える")
+
+    def test_removed_by_others_is_not_put_again(self):
+        """PC受付などが目印を消したら（データは同じ）、自動でも付け直さない"""
+        a = "第1会場/S01/001_架空A"
+        self.t.talk(a)
+        g = self.t.gate(settings=AUTO)
+        until(lambda: self.mark(a) and a + "/" + MARK in g.mgr.watchers[ROOT].current, what="目印")
+        os.remove(self.t.path(a + "/" + MARK))
+        until(lambda: not g.got.get()["mine"], what="チェックが外れる")
+        time.sleep(3)
+        self.assertFalse(self.mark(a), "ほかの人が消した目印を付け直した")
+
     def test_two_gates_no_false_alarm(self):
         """メイン・バックアップの2台とも自動で置く設定でも、「置けませんでした」と知らせない"""
         ps = ["第1会場/S01/%03d_架空%d" % (i, i) for i in range(1, 13)]

@@ -2028,7 +2028,8 @@ class GotMarks:
 
     def _auto(self):
         """自動：演者のデータが、使っているコピー先すべてに「いまの NAS のデータのまま」コピーし終わったら目印を置く
-        （同じデータにつき1回だけ。手で外した・PC受付などが消したときは、同じデータのあいだは付け直さない）"""
+        （同じデータにつき1回だけ。手で外した・PC受付などが消したときは、同じデータのあいだは付け直さない。
+        GATE が外したまま（「更新あり」）で、データが置いたときと同じなら置き直す：差し替えが元に戻ったとき・v1.12.22 までの日の切り替えで消えた分）"""
         here = self._here()
         if not here:
             return False
@@ -2041,7 +2042,7 @@ class GotMarks:
         need_recv = self.opener.settings.get("got_when") == "recv"
         for g, (got, h, busy, n, data, recv) in self._scan_many(w, groups).items():
             key = root + "|" + g
-            if busy or not n or self.auto.get(key) == h or now - self.auto_fail.get(key, 0) < 60:
+            if busy or not n or now - self.auto_fail.get(key, 0) < 60 or (self.auto.get(key) == h and key not in self.upd):
                 continue
             if need_recv and not recv:
                 continue                         # 受付済の目印がまだ（受付が確かめてから置く設定）
