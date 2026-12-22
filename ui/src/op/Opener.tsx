@@ -9,6 +9,7 @@ import { CPL } from "../components/Bits";
 import { Icon } from "../components/Icons";
 import { cx } from "../lib/util";
 import { Modal } from "../components/Modal";
+import { edited } from "../lib/unsaved";
 
 export interface OpenCfg { enabled: boolean; dest: string; dbl: "file" | "show" | "folder"; multi: "newest" | "folder"; got?: boolean; got_src?: string; got_auto?: boolean; got_when?: "copy" | "recv"; enter?: "file" | "show" | "now" }
 export const OPEN: { settings: OpenCfg; dest: { id: string; label: string } | null } = { settings: { enabled: true, dest: "", dbl: "file", multi: "newest" }, dest: null };
@@ -98,13 +99,13 @@ function GotSrc({ v, set }: { v: string; set: (v: string) => void }) {
     catch (e: any) { setChk({ ok: false, msg: e.message, img: false, n: Date.now() }); }
   };
   const pick = async () => {
-    try { const j: any = await api("/api/pick", { file: "image" }); if (j.path) { set(j.path); check(j.path); } }
+    try { const j: any = await api("/api/pick", { file: "image" }); if (j.path) { set(j.path); check(j.path); edited(); } }
     catch (e: any) { toast(e.message, 5000); }
   };
   return <span className="gotsrc">
     <span className="row"><input type="text" id="ooGotSrc" placeholder="空のとき：04_会場取得.jpg（同梱）" value={v} onChange={(e) => { set(e.target.value); setChk(null); }} onBlur={() => { const t = v.trim().replace(/^["'“”]+|["'“”]+$/g, "").trim(); if (t !== v) set(t); check(t); }} />
       <button className="ghost" id="ooGotPick" onClick={pick}>画像を選ぶ…</button>
-      {v && <button className="ghost" id="ooGotReset" onClick={() => { set(""); check(""); }}>同梱に戻す</button>}
+      {v && <button className="ghost" id="ooGotReset" onClick={() => { set(""); check(""); edited(); }}>同梱に戻す</button>}
       {!chk && <button className="ghost" id="ooGotTry" onClick={() => check(v)}>見本を見る</button>}</span>
     {chk && <span className={cx("gotchk", chk.ok ? "ok" : "ng")} id="ooGotChk">
       {chk.ok && chk.img && <img src={"/api/op/got/img?p=" + encodeURIComponent(v) + "&t=" + chk.n} alt="置く目印画像の見本" />}

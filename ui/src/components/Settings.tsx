@@ -7,21 +7,21 @@ import { refresh, store, toast, useApp } from "../store";
 import { Icon } from "./Icons";
 import { Modal } from "./Modal";
 import { Segmented } from "../design/ui";
-import { OpSection, opPrepare, opReady, OpSetupGuide, pairSettingsSave } from "../op/OpSettings";
+import { OpSection, opPrepare, opReady, OpSetupGuide, pairSettingsSave, pairUnsaved } from "../op/OpSettings";
 import { OpenSettings, openSettingsSave } from "../op/Opener";
 import { RxSettings, rxSettingsSave } from "../rx/RxSettings";
+import { edited, saved, unsaved } from "../lib/unsaved";
 
 export interface Defaults { ignore: string[]; coi: string[]; marks: Mark[]; op_dest?: string }
 export let CFG: Config | null = null;
 let DEF: Defaults | null = null;
 let DATA = "";
-let dirty = false;      // 直したが、まだ保存していない
 
 export async function openCfg() {
   if (!store.S?.local) { toast("設定は監視PCでのみ変更できます"); return; }
   try {
     const j: any = await api("/api/config");
-    CFG = JSON.parse(JSON.stringify(j.config)); DEF = j.defaults; DATA = j.data_dir || ""; dirty = false;
+    CFG = JSON.parse(JSON.stringify(j.config)); DEF = j.defaults; DATA = j.data_dir || ""; saved();
     if (IS_OP) opPrepare(CFG!, (j.defaults && j.defaults.op_dest) || "");
     store.modal = "cfg"; store.emit();
   } catch (e: any) { toast(e.message, 5000); }
@@ -29,7 +29,7 @@ export async function openCfg() {
 export function closeModal() { store.modal = null; store.emit(); }
 /* 外側のクリック・Esc・［閉じる］：書きかけを確認なしで捨てない */
 function leave() {
-  if (dirty && !confirm("保存していない変更があります。保存しないで閉じますか？")) return;
+  if ((unsaved() || pairUnsaved()) && !confirm("保存していない変更があります。保存しないで閉じますか？")) return;
   closeModal();
 }
 
@@ -90,7 +90,6 @@ function SettingsBody() {
     setBusy(false);
   };
 
-  const edited = () => { dirty = true; };
   return <div className="dlg settings" onInput={edited} onChange={edited}>
     <div className="dlg-h"><div><h2>設定</h2><p className="desc">{IS_OP ? "見るNASのフォルダ、この発表PCの会場とコピー先、解析の動作を設定します。" : IS_RX ? "受付先のNASフォルダ、受付の動作、解析・目印を設定します。" : "監視するNASのフォルダ、検出のタイミング、通知と解析の動作を設定します。"}</p></div>
       <button className="ghost" onClick={leave}><Icon n="x" />閉じる</button></div>
@@ -111,7 +110,7 @@ function SettingsBody() {
       </>;
       const rootsAdd = <>
     <div className="addrow"><input type="text" id="nPath" className="mono" value={np.p} onChange={(e) => setNp({ ...np, p: e.target.value })} placeholder="\\NASのIP\共有名\学会名  /  Z:\学会名  /  /Volumes/共有名/学会名" />
-      <button id="bPick" onClick={async () => { try { const j: any = await api("/api/pick", {}); if (j.path) setNp({ ...np, p: j.path }); } catch (e: any) { toast(e.message, 5000); } }}>参照…</button></div>
+      <button id="bPick" onClick={async () => { try { const j: any = await api("/api/pick", {}); if (j.path) { setNp({ ...np, p: j.path }); edited(); } } catch (e: any) { toast(e.message, 5000); } }}>参照…</button></div>
     <div className="addrow2"><input type="text" id="nLabel" value={np.l} onChange={(e) => setNp({ ...np, l: e.target.value })} placeholder="表示名（任意）" /><DepthSel v={np.d} on={(n) => setNp({ ...np, d: n })} />
       <button className="pri" id="bAdd" onClick={() => {
         const p = np.p.trim().replace(/^"|"$/g, ""); if (!p) { toast("パスを入力してください"); return; }
@@ -141,15 +140,15 @@ function SettingsBody() {
     <p className="hint">解析のため .pptx / .ppsx などの中身を「読み取り」ます（書き込みはしません）。Keynote・旧形式(.ppt)は対象外です。</p>
     <p className="hint" style={{ marginTop: 10 }}>COIとみなす文字（1行1つ・大文字小文字/全角半角は区別しない。「Conflicts of Interest」の複数形・改行・ハイフンも同じとみなします）</p>
     <textarea id="coi" spellCheck={false} value={coi} onChange={(e) => setCoi(e.target.value)} />
-    <p className="hint"><button className="ghost" onClick={() => setCoi((DEF?.coi || []).join("\n"))}>初期値に戻す</button></p>
+    <p className="hint"><button className="ghost" onClick={() => { setCoi((DEF?.coi || []).join("\n")); edited(); }}>初期値に戻す</button></p>
 
     <h3>目印のファイル（00_受付済.jpg・17_会場取得.jpg など）</h3>
     <p className="hint" style={{ margin: "0 0 8px" }}>演者フォルダの画像（またはテキスト）ファイルの名前がこの文字で始まっていれば、データではなく<b>目印</b>として扱います。全角半角・大文字小文字・空白や「_」・括弧（【】など）・送り仮名の違い（持ち込み／持込 など）は区別せず、先頭の番号（00_ など）があってもかまいません。2つ以上に当てはまるときは長い文字のほうを使います。</p>
     <table className="mkt" id="mkt"><tbody>{(c.marks || []).map((m, i) => <tr key={i}>
       <td><input type="text" className="mkw" value={m.w} maxLength={40} spellCheck={false} placeholder="ファイル名に入る文字（例: 動画有）" onChange={(e) => { m.w = e.target.value; up(); }} /></td>
       <td style={{ width: 240 }}><select className="mkr" value={m.role} onChange={(e) => { m.role = e.target.value; up(); }}>{MKROLES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
-      <td><button className="ghost x icon" title="この行を削除" onClick={() => { c.marks.splice(i, 1); up(); }}><Icon n="x" /></button></td></tr>)}</tbody></table>
-    <p className="hint"><button className="ghost" onClick={() => { c.marks.push({ w: "", role: "info" }); up(); }}><Icon n="plus" />行を追加</button> <button className="ghost" onClick={() => { c.marks = JSON.parse(JSON.stringify(DEF?.marks || [])); up(); }}>初期値に戻す</button></p>
+      <td><button className="ghost x icon" title="この行を削除" onClick={() => { c.marks.splice(i, 1); edited(); up(); }}><Icon n="x" /></button></td></tr>)}</tbody></table>
+    <p className="hint"><button className="ghost" onClick={() => { c.marks.push({ w: "", role: "info" }); edited(); up(); }}><Icon n="plus" />行を追加</button> <button className="ghost" onClick={() => { c.marks = JSON.parse(JSON.stringify(DEF?.marks || [])); edited(); up(); }}>初期値に戻す</button></p>
 
     {IS_OP ? <><h3>通知</h3><p className="hint" style={{ margin: 0 }}>このアプリはスライドショーをしている発表PCで使うため、<b>通知も音も出しません</b>（画面の表示だけ更新します）。</p></> : <>
       <h3>通知する変化</h3>
@@ -169,7 +168,7 @@ function SettingsBody() {
 
     <h3>無視するファイル名（1行1パターン、* と ? が使えます）</h3>
     <textarea id="ig" spellCheck={false} value={ig} onChange={(e) => setIg(e.target.value)} />
-    <p className="hint"><button className="ghost" onClick={() => setIg((DEF?.ignore || []).join("\n"))}>初期値に戻す</button>　設定の保存先: <span className="mono">{DATA}</span></p>
+    <p className="hint"><button className="ghost" onClick={() => { setIg((DEF?.ignore || []).join("\n")); edited(); }}>初期値に戻す</button>　設定の保存先: <span className="mono">{DATA}</span></p>
       </>;
       if (!IS_OP) return <><h3>監視フォルダ</h3>{rootsMain}{rootsHint}{rest}</>;
       return <>
