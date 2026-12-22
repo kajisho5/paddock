@@ -126,6 +126,10 @@ function WaitUi($n) {   # 窓と画面がつながるまで待つ（起動の途
   for ($i = 0; $i -lt 60; $i++) { if (([regex]::Matches((Get-Content "$rt\shell.log" -Raw -Encoding utf8 -ErrorAction SilentlyContinue), "画面とつながりました")).Count -ge $n) { return }; Start-Sleep 1 }
   Write-Host "（窓と画面がつながったのを確かめられません）"
 }
+function Connected {   # いちばん新しい起動のあとに、窓と画面がつながったか
+  $t = "" + (Get-Content "$rt\shell.log" -Raw -Encoding utf8 -ErrorAction SilentlyContinue)
+  return $t.LastIndexOf("画面とつながりました", [StringComparison]::Ordinal) -gt $t.LastIndexOf("起動（ポート", [StringComparison]::Ordinal)
+}
 function Stage($mark) {   # エンジンが用意したのと同じ置き方をする
   $tmp = Join-Path $env:RUNNER_TEMP "upd_src"
   Remove-Item -Recurse -Force $tmp, $up -ErrorAction SilentlyContinue
@@ -171,6 +175,9 @@ if ((Test-Path (Join-Path $rt "app\UPDATED.txt")) -and -not (Test-Path (Join-Pat
 if ((Get-Content "$rt\update_failed.txt" -Raw -Encoding utf8 -ErrorAction SilentlyContinue) -match "前のバージョンに戻しました") { Ok "戻した理由の記録がある" } else { Bad "戻した理由の記録が無い" }
 if (Test-Path "$rt\update_skip.json") { Ok "同じバージョンを自動で入れ直さない" } else { Bad "update_skip.json が無い" }
 if ((Count "PADDOCK_GATE") -eq 1) { Ok "戻したあとも窓は1つ" } else { Bad "戻したあと窓が $(Count 'PADDOCK_GATE') 個" }
+for ($i = 0; $i -lt 60 -and -not (Connected); $i++) { Start-Sleep 1 }
+if (Connected) { Ok "戻したあと、窓に画面が出た" } else { Bad "戻したあと、窓に画面が出ない" }
+Start-Sleep 2      # 描き終わってから撮る
 Shot "4-rollback"
 Quit "戻したあと"
 Copy-Item "$rt\shell.log" (Join-Path $Out "shell_after_rollback.log") -ErrorAction SilentlyContinue
