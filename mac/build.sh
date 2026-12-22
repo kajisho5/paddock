@@ -1,5 +1,5 @@
 #!/bin/bash
-# Mac 版の .app を作る（macOS で実行）。使い方: bash mac/build.sh watch reception operator
+# Mac 用の .app を作る（macOS で実行）。使い方: bash mac/build.sh watch reception operator
 # 出力: dist/<アプリ名>.app
 set -euo pipefail
 cd "$(dirname "$0")/.."

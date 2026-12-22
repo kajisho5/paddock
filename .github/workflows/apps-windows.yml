@@ -1,0 +1,92 @@
+# PADDOCK SCOUT・SADDLE の Windows 用ビルドと起動確認（GATE は gate-windows.yml）
+#   main に入ったバージョンがまだ出ていなければ、Releases に zip を置く（タグ scout-v<バージョン>・saddle-v<バージョン>）
+name: apps-windows
+
+on:
+  push:
+    branches: [main, fix/nas-stall-and-review]   # （確認用・あとで main だけに戻す）
+    paths:
+      - "sw_nas_watch.py"
+      - "sw_nas_reception.py"
+      - "build_app.py"
+      - "build_protected.py"
+      - "build_reception.py"
+      - "exe/**"
+      - ".github/workflows/apps-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PY_EMBED: "3.13.16"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 同梱の Python と配布 zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet ziglang
+          curl -fsSL -o embed.zip "https://www.python.org/ftp/python/${PY_EMBED}/python-${PY_EMBED}-embed-amd64.zip"
+          python build_protected.py embed.zip dist
+          python build_reception.py embed.zip dist
+          ls -la dist
+      - name: 起動の確認
+        shell: pwsh
+        run: ./exe/ci/smoke_apps.ps1 -Dist dist -Out smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PADDOCK_SCOUT_SADDLE_Windows
+          path: dist/PADDOCK_*_Windows.zip
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apps-windows-smoke
+          path: smoke/
+          retention-days: 7
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: PADDOCK_SCOUT_SADDLE_Windows
+          path: dist
+      - name: Releases に出す
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          put() {   # タグの頭・名前・ソース・説明
+            local v tag zip
+            v=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$3" | head -n1); tag="$1-v$v"; zip="dist/PADDOCK_${2}_v${v}_Windows.zip"
+            if gh release view "$tag" >/dev/null 2>&1; then echo "$tag はもう出ています"; return; fi
+            # --latest=false：GATE のリリースを「Latest」のままにする
+            gh release create "$tag" "$zip" --latest=false --title "PADDOCK $2 v$v（Windows）" --target "$GITHUB_SHA" \
+              --notes "$4"$'\n\n'"ダウンロード：下の PADDOCK_${2}_v${v}_Windows.zip を保存し、「すべて展開」してから PADDOCK_${2}.exe を起動してください。設定は、前のフォルダと同じ場所に展開すると引き継ぎます。"$'\n\n'"有償ソフトウェアです。使用には SEVENTHWELL との有償の使用許諾契約が必要です（無償での使用はできません。LICENSE.txt を参照、お問い合わせは info@seventh-well.com）。"
+          }
+          v=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' sw_nas_watch.py | head -n1)
+          notes=$(awk -v h="## v$v の変更" '$0==h {f=1; next} f && /^## / {exit} f' README.md)
+          put scout SCOUT sw_nas_watch.py "${notes:-PADDOCK SCOUT v$v}"
+          v=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' sw_nas_reception.py | head -n1)
+          notes=$(awk -v h="- **v$v**" 'index($0, h)==1 {f=1; print; next} f && /^(- \*\*v|## )/ {exit} f' README_RECEPTION.md)
+          put saddle SADDLE sw_nas_reception.py "${notes:-PADDOCK SADDLE v$v}"

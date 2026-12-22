@@ -116,6 +116,22 @@ def is_busy_error(e):
     return getattr(e, "winerror", None) in (5, 32, 33) or isinstance(e, PermissionError)
 
 
+def replace_waiting(tmp, dst, stop=lambda: False, wait=60.0):
+    """NAS のファイルを置き換える。
+    NAS が Windows の共有フォルダのときは、GATE・SCOUT がそのファイルを読んでいるあいだ（コピー・解析）は Windows に断られるので、
+    読み終わるのを待ってやり直す（Linux 系の NAS では断られない）"""
+    end = time.monotonic() + wait
+    while True:
+        W._unhide(tmp)                      # 隠し属性のまま置き換えると、置いたファイルも隠しファイルになる
+        try:
+            return os.replace(tmp, dst)
+        except OSError as e:
+            W._hide(tmp)                    # 待っているあいだ、一時ファイルを会場PCのエクスプローラーに見せない
+            if not is_busy_error(e) or time.monotonic() >= end or stop():
+                raise
+        time.sleep(0.5)
+
+
 def pick_data_dir():
     # exe をNAS上に置いて起動した場合は、NASに書かないようローカルのアプリ用フォルダへ保存する
     for d in W.data_dir_candidates("SW_NAS_RECEPTION_HOME", "sw_nas_reception_data", ".sw_nas_reception"):
@@ -722,8 +738,10 @@ class Rx:
             if existed and W.in_use_by_office(dest):
                 r.update(st="busy", msg="会場PCで開かれたため置き換えませんでした（閉じてからもう一度）")
                 return
-            W._unhide(tmp)                  # 隠し属性のまま置き換えると、置いたファイルも隠しファイルになる
-            os.replace(W.long_path(tmp), ld)
+            def stop():                     # 断られて待つとき：画面に出し、会場PCで開かれたら・中止されたらやめる
+                job["cur"] = drel + "（読んでいるアプリが終わるのを待っています）"
+                return job["cancel"] or W.in_use_by_office(dest)
+            replace_waiting(W.long_path(tmp), ld, stop)
             tmp = None
             W._unhide(dest)
             r.update(st="replaced" if existed else "ok", sha=info["sha"])

@@ -4,9 +4,9 @@
   python3 build_app.py operator  <embeddable-python.zip> <出力先フォルダ>
   （build_reception.py / build_operator.py からも呼べる）
 
-・ソースを含めない保護版の zip を作る。起動は各アプリの exe（PADDOCK SCOUT と同じランチャーを、名前だけ変えてビルド）
+・ソースを含めない保護した zip を作る。起動は各アプリの exe（PADDOCK SCOUT と同じランチャーを、名前だけ変えてビルド）
 ・<アプリ>.py      → runtime/app/<アプリ>.pyc（画面に足す部分は圧縮＋符号化）
-・sw_nas_watch.py → runtime/app/sw_nas_watch.pyc（部品として読み込む。PADDOCK SCOUT の配布版と同じ作り方）
+・sw_nas_watch.py → runtime/app/sw_nas_watch.pyc（部品として読み込む。PADDOCK SCOUT の配布用と同じ作り方）
 ・同梱Pythonと同じバージョン（3.13.x）のPythonで実行すること（.pyc はバージョン固有）
 
 配布ZIPの中身（例：受付）:
@@ -77,7 +77,7 @@ def compile_to(src, name, outdir):
 
 
 def build(kind, emb, outdir, shell=None):
-    """shell：Tauri 版の窓（PADDOCK_GATE.exe）。指定すると、起動用ランチャーの代わりにこれを入れる（環境変数 PADDOCK_SHELL でも可）"""
+    """shell：Tauri の窓（PADDOCK_GATE.exe）。指定すると、起動用ランチャーの代わりにこれを入れる（環境変数 PADDOCK_SHELL でも可）"""
     shell = shell or os.environ.get("PADDOCK_SHELL") or None
     if sys.version_info[:2] != (3, 13):
         raise SystemExit("同梱Pythonと同じ 3.13 で実行してください（現在 %d.%d）" % sys.version_info[:2])
@@ -92,11 +92,11 @@ def build(kind, emb, outdir, shell=None):
         pyc_a = compile_to(transform_app(src, app["blocks"]), app["mod"], work)
         if shell:
             if not os.path.isfile(shell):
-                raise SystemExit("Tauri 版の窓が見つかりません: %s" % shell)
+                raise SystemExit("Tauri の窓が見つかりません: %s" % shell)
             cargo = os.path.join(HERE, "tauri", "gate", "Cargo.toml")
             cv = re.search(r'^version = "([^"]+)"', open(cargo, encoding="utf-8").read(), re.M) if os.path.isfile(cargo) else None
             if cv and cv.group(1) != version:
-                raise SystemExit("Tauri 版の窓の版（%s）とアプリの版（%s）がそろっていません" % (cv.group(1), version))
+                raise SystemExit("Tauri の窓のバージョン（%s）とアプリのバージョン（%s）がそろっていません" % (cv.group(1), version))
             exe = shell
         else:
             exe = build_launcher.build(os.path.join(work, v["exe"]), version, v)

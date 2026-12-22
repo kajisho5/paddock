@@ -1,9 +1,9 @@
-"""PADDOCK の Mac 版（.app）を作る（macOS で、同梱する Python 3.13 自身で実行する）
+"""PADDOCK の Mac 用（.app）を作る（macOS で、同梱する Python 3.13 自身で実行する）
 
   <python>/bin/python3.13 mac/build_mac.py <watch|reception|operator> <python のフォルダ> <出力先フォルダ>
 
 ・mac/fetch_python.py で用意した universal の Python を .app/Contents/Resources/python に入れる
-・アプリは Windows 版と同じく .pyc（画面の部分は圧縮・符号化）で入れる
+・アプリは Windows 用と同じく .pyc（画面の部分は圧縮・符号化）で入れる
 ・本体（Contents/MacOS/<アプリ>）は mac/host.c を universal でビルドする
 ・署名：環境変数 RW_IDENTITY（runway の mac-notarize が入れる Developer ID）があればそれで、無ければ仮の署名（ad-hoc）
   中の実行ファイル（.so・.dylib・python）はここで署名する。.app 全体は runway が最後に署名する（ad-hoc のときはここで）
