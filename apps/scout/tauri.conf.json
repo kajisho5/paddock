@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PADDOCK SCOUT",
+  "identifier": "com.seventhwell.paddock.scout",
+  "build": {
+    "frontendDist": "../../shell/splash"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../../exe/icons/watch.ico",
+      "../../brand/icons/watch_1024.png"
+    ],
+    "copyright": "Copyright (c) 2026 SEVENTHWELL. All rights reserved."
+  }
+}

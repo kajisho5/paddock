@@ -1,0 +1,216 @@
+# PADDOCK（SCOUT・SADDLE・GATE）の Windows 用ビルドと起動確認
+#   main への PR と、main に入ったとき ／ Actions → windows → Run workflow
+#   できた zip は Artifacts（PADDOCK_Windows）に出る。main に入ったバージョンがまだ出ていなければ、Releases に出す
+name: windows
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sw_nas_*.py"
+      - "build_app.py"
+      - "build_protected.py"
+      - "exe/**"
+      - "shell/**"
+      - "apps/**"
+      - "Cargo.*"
+      - ".github/workflows/windows.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "sw_nas_*.py"
+      - "build_app.py"
+      - "build_protected.py"
+      - "exe/**"
+      - "shell/**"
+      - "apps/**"
+      - "Cargo.*"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PY_EMBED: "3.13.16"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    outputs:
+      GATE: ${{ steps.ver.outputs.GATE }}
+      SCOUT: ${{ steps.ver.outputs.SCOUT }}
+      SADDLE: ${{ steps.ver.outputs.SADDLE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: バージョンがそろっているか
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          for x in "GATE operator" "SCOUT watch" "SADDLE reception"; do
+            set -- $x
+            a=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "sw_nas_$2.py" | head -n1)
+            b=$(sed -n 's/^version = "\(.*\)"/\1/p' "apps/$(echo "$1" | tr '[:upper:]' '[:lower:]')/Cargo.toml" | head -n1)
+            echo "$1：sw_nas_$2.py は $a、Cargo.toml は $b"
+            [ "$a" = "$b" ] || { echo "::error::$1 のバージョンがそろっていません"; exit 1; }
+            echo "$1=$a" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: PowerShell の文法チェック（PowerPoint を開く命令・起動確認）
+        shell: pwsh
+        run: |
+          python dev/extract_ppt_ps.py ppt.ps1
+          foreach ($f in @("ppt.ps1") + (Get-ChildItem shell/ci/*.ps1).FullName) {
+            $err = $null; [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$err)
+            if ($err.Count) { $err | ForEach-Object { Write-Host "::error::$f：$_" }; exit 1 } else { Write-Host "OK 文法 $f" }
+          }
+          $env:SWNAS_PPTREQ = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"path":"C:\\nope\\x.pptx","show":true,"ro":false}'))
+          $out = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ppt.ps1
+          Write-Host "PowerPoint の無い PC での結果: $out"
+          if ($out -notmatch '"err"') { Write-Host "::error::PowerPoint の無い PC でエラーを返さない"; exit 1 }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+
+      - name: ウィンドウ（Rust）をビルド
+        run: |
+          rustc --version
+          cargo build --release --locked
+
+      - name: 同梱の Python と配布 zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet ziglang
+          curl -fsSL -o embed.zip "https://www.python.org/ftp/python/${PY_EMBED}/python-${PY_EMBED}-embed-amd64.zip"
+          python build_app.py operator embed.zip dist target/release/PADDOCK_GATE.exe
+          python build_app.py watch embed.zip dist target/release/PADDOCK_SCOUT.exe
+          python build_app.py reception embed.zip dist target/release/PADDOCK_SADDLE.exe
+          ls -la dist target/release/*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PADDOCK_Windows
+          path: dist/*.zip
+          retention-days: 30
+
+  smoke:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [GATE, SCOUT, SADDLE]
+    env:
+      VER: ${{ needs.build.outputs[matrix.kind] }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: PADDOCK_Windows
+          path: dist
+      - name: いま配っているバージョンを取ってくる（会場の PC に入っているものからの入れ替えを確かめるため）
+        id: prev
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash shell/ci/prev_release.sh "${{ matrix.kind }}" "$VER"
+      - name: 起動の確認
+        shell: pwsh
+        run: ./shell/ci/smoke.ps1 -Kind ${{ matrix.kind }} -Zip "dist/PADDOCK_${{ matrix.kind }}_v${env:VER}_Windows.zip" -Ver $env:VER -Prev "${{ steps.prev.outputs.zip }}" -Out smoke
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.kind }}
+          path: smoke/
+          retention-days: 7
+
+  # main に入ったバージョンがまだ出ていなければ、Releases に zip を置く（タグ gate-v…・scout-v…・saddle-v…）
+  release:
+    needs: smoke
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      kinds: ${{ steps.put.outputs.kinds }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: PADDOCK_Windows
+          path: dist
+      - name: Releases に出す
+        id: put
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          kinds=()
+          version() { sed -n 's/^VERSION = "\(.*\)"/\1/p' "$1" | head -n1; }
+          put() {   # アプリ・バージョン・説明・ほかの指定
+            local kind="$1" v="$2" notes="$3" tag zip
+            shift 3
+            tag="$(echo "$kind" | tr '[:upper:]' '[:lower:]')-v$v"; zip="dist/PADDOCK_${kind}_v${v}_Windows.zip"
+            if gh release view "$tag" >/dev/null 2>&1; then echo "$tag はもう出ています"; return; fi
+            gh release create "$tag" "$zip" "$@" --title "PADDOCK $kind v$v（Windows）" --target "$GITHUB_SHA" \
+              --notes "${notes:-PADDOCK $kind v$v}"$'\n\n'"ダウンロード：下の PADDOCK_${kind}_v${v}_Windows.zip を保存し、「すべて展開」してから PADDOCK_${kind}.exe を起動してください。前のバージョンのフォルダと同じ場所に上書きで展開すると、設定を引き継ぎます。"$'\n\n'"有償ソフトウェアです。使用には SEVENTHWELL との有償の使用許諾契約が必要です（無償での使用はできません。LICENSE.txt を参照、お問い合わせは info@seventh-well.com）。"
+            kinds+=("\"$kind\"")
+          }
+          list() { awk -v h="- **v$2**" 'index($0, h)==1 {f=1; print; next} f && /^(- \*\*v|## )/ {exit} f' "$1"; }
+          # --latest=false：GATE のリリースを「Latest」のままにする
+          v=$(version sw_nas_watch.py)
+          put SCOUT "$v" "$(awk -v h="## v$v の変更" '$0==h {f=1; next} f && /^## / {exit} f' README.md)" --latest=false
+          v=$(version sw_nas_reception.py)
+          put SADDLE "$v" "$(list README_RECEPTION.md "$v")" --latest=false
+          v=$(version sw_nas_operator.py)
+          put GATE "$v" "$(list README_OPERATOR.md "$v")"
+          echo "kinds=[$(IFS=,; echo "${kinds[*]:-}")]" >> "$GITHUB_OUTPUT"
+
+  # 出したあと：1つ前のリリースが、GitHub から自動で取ってきて入れ替わるか（会場の PC で実際に起きる流れ）
+  after:
+    needs: [build, release]
+    if: needs.release.outputs.kinds != '[]'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: ${{ fromJSON(needs.release.outputs.kinds) }}
+    env:
+      VER: ${{ needs.build.outputs[matrix.kind] }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 1つ前のリリースを取ってくる
+        id: prev
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash shell/ci/prev_release.sh "${{ matrix.kind }}" "$VER"
+      - name: 自動アップデートの確認
+        if: steps.prev.outputs.zip != ''
+        shell: pwsh
+        run: ./shell/ci/after_release.ps1 -Kind ${{ matrix.kind }} -Prev "${{ steps.prev.outputs.zip }}" -Ver $env:VER -Out after
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: after-${{ matrix.kind }}
+          path: after/
+          retention-days: 7

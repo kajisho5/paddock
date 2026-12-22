@@ -7,6 +7,7 @@ import { BoardPane } from "./components/Board";
 import { CenterPane } from "./components/Folder";
 import { LogPane } from "./components/LogPane";
 import { openCfg, SettingsDialog } from "./components/Settings";
+import { useUpdateToast } from "./components/Update";
 import { NetDialog } from "./op/Net";
 import { NasOpenDialog } from "./op/Opener";
 import { AddDialog, UsbDialog } from "./rx/RxPanel";
@@ -16,6 +17,7 @@ import { GateApp } from "./gate/Gate";
 let setupShown = false;
 export function App() {
   const s = useApp();
+  useUpdateToast();
   /* OPERATOR：はじめて起動したとき（まだ設定していないとき）は、設定を開く */
   useEffect(() => {
     if (IS_OP && !setupShown && s.S && s.S.local && !OPON() && !s.modal) { setupShown = true; openCfg(); }

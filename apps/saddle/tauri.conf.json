@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PADDOCK SADDLE",
+  "identifier": "com.seventhwell.paddock.saddle",
+  "build": {
+    "frontendDist": "../../shell/splash"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../../exe/icons/reception.ico",
+      "../../brand/icons/reception_1024.png"
+    ],
+    "copyright": "Copyright (c) 2026 SEVENTHWELL. All rights reserved."
+  }
+}

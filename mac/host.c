@@ -1,6 +1,6 @@
 /* PADDOCK の Mac 用の本体（.app/Contents/MacOS/<アプリ>）
  *
- * Windows のランチャー（exe/launcher.c）＋ Python 本体（exe/host.c）と同じ役目を、1つでする：
+ * Windows のウィンドウ（shell）のうちエンジンを起動する部分＋ Python 本体（exe/host.c）と同じ役目を、1つでする：
  *   ・設定の保存先を ~/Library/Application Support/<アプリ名> にする（.app の中には書かない。署名が壊れるため）
  *   ・同梱の Python（Contents/Resources/python）を読み込み、Contents/Resources/app/<アプリ>.pyc を動かす
  *   ・動作の記録は保存先の last_run.log に残し、エラーで止まったときは内容を表示する

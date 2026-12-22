@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PADDOCK</title>
+<style>
+  :root{color-scheme:dark;--bg:#08090A;--t:#F7F8F8;--m:#8A8F98;--l:#26282C;--a:#3FCF8E}
+  :root.light{color-scheme:light;--bg:#F3F3F1;--t:#18181B;--m:#67676F;--l:#D6D6D1;--a:#16A34A}
+  html,body{margin:0;height:100%;background:var(--bg);font:14px/1.6 "Yu Gothic UI","Meiryo",system-ui,sans-serif}
+  .w{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+  .s{width:22px;height:22px;border:2px solid var(--l);border-top-color:var(--a);border-radius:50%;animation:r .9s linear infinite}
+  @keyframes r{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.s{animation:none}}
+  b{color:var(--t);font-size:16px}
+  #m{color:var(--m);font-size:13px}
+</style>
+</head>
+<body>
+<div class="w"><div class="s"></div><b id="n"></b><div id="m">起動しています…</div></div>
+<script>
+  /* アプリの名前と明るさは、ウィンドウを作るときに渡す（index.html?PADDOCK%20SCOUT&light） */
+  const [name, light] = location.search.slice(1).split("&");
+  document.title = document.getElementById("n").textContent = decodeURIComponent(name || "PADDOCK");
+  if (light) document.documentElement.className = "light";
+</script>
+</body>
+</html>
