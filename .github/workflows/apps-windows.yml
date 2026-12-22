@@ -4,7 +4,7 @@ name: apps-windows
 
 on:
   push:
-    branches: [main, fix/nas-stall-and-review]   # （確認用・あとで main だけに戻す）
+    branches: [main]
     paths:
       - "sw_nas_watch.py"
       - "sw_nas_reception.py"
