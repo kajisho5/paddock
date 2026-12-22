@@ -3,7 +3,7 @@ import os
 import time
 import unittest
 
-from helper import ROOT, Tmp, put, until
+from helper import ROOT, Tmp, put, rename, until
 
 MARK = "04_会場取得.jpg"
 DAYS = [{"label": "1日目", "venue": "1日目/第1会場"}, {"label": "2日目", "venue": "2日目/第1会場"}]
@@ -67,7 +67,7 @@ class GotMarks(unittest.TestCase):
         until(lambda: g.copied(a), what="コピー")
         g.got.set(ROOT, a, True)
         until(lambda: g.groups().get(a, {}).get("mk_got"), what="一覧に目印が出る")
-        os.rename(self.t.path(a), self.t.path(b))
+        rename(self.t.path(a), self.t.path(b))
         until(lambda: ROOT + "|" + b in g.got.get()["mine"], what="記録が新しい名前に移る")
         self.t.talk(b, data=b"new slide", age=10)
         until(lambda: ROOT + "|" + b in g.got.get()["upd"], what="更新あり")

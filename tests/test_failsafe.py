@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 
-from helper import DEST, G, ROOT, Tmp, W, until
+from helper import DEST, G, ROOT, Tmp, W, rename, until
 
 A = "第1会場/S01/001_架空A"
 DAYS = [{"label": "1日目", "venue": "1日目/第1会場"}, {"label": "2日目", "venue": "2日目/第1会場"}]
@@ -93,13 +93,13 @@ class Failsafe(unittest.TestCase):
         until(lambda: g.copied(A), what="コピー")
         time.sleep(1)
         g.stop()
-        os.rename(self.t.nas, self.t.nas + "_off")
+        rename(self.t.nas, self.t.nas + "_off")
         g = self.t.gate()
         self.assertIn(A, g.groups(), "前回の一覧がすぐ出る")
         until(lambda: g.mgr.copier.pres_states(A).get(DEST) == "ok", 15, "NAS が無くても、コピー済みと分かる")
         g.opener.open(ROOT, A, "", "show")
         self.assertEqual(os.path.basename(self.opened[-1]), "発表.pptx")
-        os.rename(self.t.nas + "_off", self.t.nas)
+        rename(self.t.nas + "_off", self.t.nas)
         self.t.talk(A, data=b"new slide", age=5)
         until(lambda: g.copied(A) and os.path.getsize(self.opened[-1]) == 9, 40, "NAS が戻ったら続きをコピーする")
 

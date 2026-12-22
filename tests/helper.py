@@ -37,6 +37,18 @@ def until(fn, timeout=30, what=""):
     raise AssertionError("時間内にそうならない: %s" % what)
 
 
+def rename(a, b, timeout=10):
+    """フォルダの名前を変える。Windows では、GATE が中のファイルを読んでいる一瞬は断られるので、人と同じように少しおいてやり直す"""
+    t0 = time.time()
+    while True:
+        try:
+            return os.rename(a, b)
+        except PermissionError:
+            if time.time() - t0 > timeout:
+                raise
+            time.sleep(0.2)
+
+
 class Tmp:
     def __init__(self):
         self.dir = tempfile.mkdtemp(prefix="paddock_test_")

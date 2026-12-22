@@ -104,6 +104,11 @@ impl Upd {
         let _ = fs::write(self.rt().join("update_rollback.txt"), why);
     }
 
+    /// 戻すしるしがもう付いているか（戻そうとして、できなかったとき。何度も繰り返さないため）
+    pub fn asked(&self) -> bool {
+        self.rt().join("update_rollback.txt").is_file()
+    }
+
     /// 前の exe・runtime に戻す。戻せなければ何も変えずに false
     pub fn swap_back(&self, bad_ver: &str, why: &str) -> bool {
         let (exe, prev, bad) = (self.exe(), self.with(".prev"), self.with(".bad"));
@@ -266,7 +271,9 @@ mod tests {
         u.apply().unwrap();
         let n = Upd::new(&d, OsString::from(EXE), "2.0.0");
         assert_eq!(n.begin(), None);
+        assert!(!n.asked());
         n.ask_roll_back("終了コード 1");
+        assert!(n.asked());
         let why = n.begin().expect("次の起動で戻す");
         assert!(n.swap_back("2.0.0", &why));
         assert_eq!((get(d.join(EXE)), get(d.join("runtime/app").join(APP_PYC))), ("exe1".into(), "app1".into()));
@@ -274,7 +281,7 @@ mod tests {
         assert!(get(d.join("runtime/update_skip.json")).contains("2.0.0"));
         let o = Upd::new(&d, OsString::from(EXE), "1.0.0"); // 前のバージョンの起動：ふつうに始まる
         assert_eq!(o.begin(), None);
-        assert!(!o.pending() && !d.join("runtime_bad").exists());
+        assert!(!o.pending() && !o.asked() && !d.join("runtime_bad").exists());
         assert_eq!(o.apply(), None);
         assert_eq!(get(d.join("sw_nas_operator_data/config.json")), "cfg");
     }

@@ -171,7 +171,7 @@ label{display:inline-flex;align-items:center;gap:7px;cursor:pointer}
 .t-bad{background:var(--bad-bg);color:var(--bad-fg)}.t-info{background:var(--info-bg);color:var(--info-fg)}.t-dim{background:var(--card2);color:var(--muted);border-color:var(--border)}
 .t-repl{background:var(--vio-bg);color:var(--vio-fg)}.t-done{background:var(--card2);color:var(--muted)}.t-drop{background:var(--card2);color:var(--dim);text-decoration:line-through}.t-direct{background:var(--vio-bg);color:var(--vio-fg)}
 .tag.copying{animation:pulse 1.4s infinite}
-.kind{display:inline-flex;height:19px;align-items:center;padding:0 6px;border-radius:5px;font-size:10.5px;font-weight:700}
+.kind{display:inline-flex;white-space:nowrap;height:19px;align-items:center;padding:0 6px;border-radius:5px;font-size:10.5px;font-weight:700}
 .k-add{background:var(--ok-bg);color:var(--ok-fg)}.k-mod{background:var(--warn-bg);color:var(--warn-fg)}.k-del{background:var(--bad-bg);color:var(--bad-fg)}
 .k-ren{background:var(--info-bg);color:var(--info-fg)}.k-acc{background:var(--got-bg);color:var(--got-fg)}.k-repl{background:var(--vio-bg);color:var(--vio-fg)}
 .cp{display:inline-flex;align-items:center;gap:3px;height:19px;padding:0 6px;border-radius:5px;font-size:10.5px;font-weight:700;border:1px solid var(--border2);color:var(--muted)}
@@ -303,7 +303,7 @@ label{display:inline-flex;align-items:center;gap:7px;cursor:pointer}
 .vfmt{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
 .vok summary{cursor:pointer;color:var(--muted);font-size:12px;margin-top:6px}
 table.files{width:100%;border-collapse:collapse;font-size:12.5px}
-table.files th{text-align:left;font-weight:600;color:var(--muted);font-size:11.5px;padding:9px 10px;background:var(--card2);border-bottom:1px solid var(--border)}
+table.files th{text-align:left;white-space:nowrap;font-weight:600;color:var(--muted);font-size:11.5px;padding:9px 10px;background:var(--card2);border-bottom:1px solid var(--border)}
 table.files td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:middle}
 table.files tr:last-child td{border-bottom:0}
 table.files td.nm{word-break:break-all;font-weight:500}

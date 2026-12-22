@@ -15,17 +15,23 @@ export interface Defaults { ignore: string[]; coi: string[]; marks: Mark[]; op_d
 export let CFG: Config | null = null;
 let DEF: Defaults | null = null;
 let DATA = "";
+let dirty = false;      // 直したが、まだ保存していない
 
 export async function openCfg() {
   if (!store.S?.local) { toast("設定は監視PCでのみ変更できます"); return; }
   try {
     const j: any = await api("/api/config");
-    CFG = JSON.parse(JSON.stringify(j.config)); DEF = j.defaults; DATA = j.data_dir || "";
+    CFG = JSON.parse(JSON.stringify(j.config)); DEF = j.defaults; DATA = j.data_dir || ""; dirty = false;
     if (IS_OP) opPrepare(CFG!, (j.defaults && j.defaults.op_dest) || "");
     store.modal = "cfg"; store.emit();
   } catch (e: any) { toast(e.message, 5000); }
 }
 export function closeModal() { store.modal = null; store.emit(); }
+/* 外側のクリック・Esc・［閉じる］：書きかけを確認なしで捨てない */
+function leave() {
+  if (dirty && !confirm("保存していない変更があります。保存しないで閉じますか？")) return;
+  closeModal();
+}
 
 const MKROLES: [string, string][] = [["recv", "受付済にする"], ["got", "会場取得済にする"], ["done", "発表終了にする"], ["drop", "取り下げ（数に入れない）"], ["direct", "会場直（未受付にしない）"], ["warn", "注意（黄色のチップ）"], ["op", "オペが対応（発表者ツール・演台上げなど）"], ["info", "チップで表示するだけ"]];
 const NK: [string, string][] = [["incoming", "受信開始（コピー中にすぐ知らせる）"], ["folder_new", "新しい演者フォルダ"], ["add", "ファイル追加"], ["mod", "ファイル更新（差し替え）"], ["rename", "ファイル名変更"], ["del", "ファイル削除"], ["folder_rename", "フォルダ名変更"], ["folder_del", "フォルダ削除"], ["offline", "NAS接続断"], ["online", "NAS復帰"]];
@@ -37,7 +43,7 @@ function DepthSel({ v, on }: { v: number; on: (n: number) => void }) {
 export function SettingsDialog() {
   const s = useApp();
   if (s.modal !== "cfg" || !CFG) return null;
-  return <Modal onClose={closeModal} wide><SettingsBody /></Modal>;
+  return <Modal onClose={leave} wide><SettingsBody /></Modal>;
 }
 
 function SettingsBody() {
@@ -84,9 +90,10 @@ function SettingsBody() {
     setBusy(false);
   };
 
-  return <div className="dlg settings">
+  const edited = () => { dirty = true; };
+  return <div className="dlg settings" onInput={edited} onChange={edited}>
     <div className="dlg-h"><div><h2>設定</h2><p className="desc">{IS_OP ? "見るNASのフォルダ、この発表PCの会場とコピー先、解析の動作を設定します。" : IS_RX ? "受付先のNASフォルダ、受付の動作、解析・目印を設定します。" : "監視するNASのフォルダ、検出のタイミング、通知と解析の動作を設定します。"}</p></div>
-      <button className="ghost" onClick={closeModal}><Icon n="x" />閉じる</button></div>
+      <button className="ghost" onClick={leave}><Icon n="x" />閉じる</button></div>
 
     {(() => {
       const rootsList = <>
@@ -99,7 +106,7 @@ function SettingsBody() {
         if (!r.id) { toast("保存後に使えます"); return; }
         api("/api/rebaseline", { root: r.id }).then(() => toast("次の確認で今の状態を基準にします")).catch((e) => toast(e.message));
       }}>基準リセット</button>
-      <button className="ghost danger" onClick={() => { if (confirm(`「${r.label || r.path}」を監視対象から外しますか？（NAS上のファイルには何もしません）`)) { c.roots.splice(i, 1); up(); } }}>削除</button>
+      <button className="ghost danger" onClick={() => { if (confirm(`「${r.label || r.path}」を監視対象から外しますか？（NAS上のファイルには何もしません）`)) { c.roots.splice(i, 1); edited(); up(); } }}>削除</button>
     </div>) : <div className="hint" style={{ margin: "0 0 8px" }}>まだありません</div>}</div>
       </>;
       const rootsAdd = <>
@@ -108,7 +115,7 @@ function SettingsBody() {
     <div className="addrow2"><input type="text" id="nLabel" value={np.l} onChange={(e) => setNp({ ...np, l: e.target.value })} placeholder="表示名（任意）" /><DepthSel v={np.d} on={(n) => setNp({ ...np, d: n })} />
       <button className="pri" id="bAdd" onClick={() => {
         const p = np.p.trim().replace(/^"|"$/g, ""); if (!p) { toast("パスを入力してください"); return; }
-        c.roots.push({ path: p, label: np.l.trim(), depth: np.d, enabled: true }); setNp({ p: "", l: "", d: 3 }); up();
+        c.roots.push({ path: p, label: np.l.trim(), depth: np.d, enabled: true }); setNp({ p: "", l: "", d: 3 }); edited(); up();
       }}><Icon n="plus" />追加</button></div>
       </>;
       const rootsMain = <>{rootsList}{rootsAdd}</>;

@@ -2006,11 +2006,17 @@ class GotMarks:
                 os.remove(path)
                 self.mgr.log("got mark removed: " + r["rel"])
         except FileNotFoundError:
-            pass
+            if not os.path.isdir(W.long_path(w.path)):      # 目印が無いのではなく、NAS が見えない（Windows では同じエラーになる）
+                raise ValueError("NAS の目印を消せませんでした: NASに接続できません")
         except OSError as e:
             raise ValueError("NAS の目印を消せませんでした: " + W._err(e))
         with self.lock:
             self.mine.pop(key, None)
+
+    @staticmethod
+    def _gone(w, rel):
+        """目印が NAS から消えたか（NAS そのものが見えないときは、消えたとみなさない）"""
+        return not os.path.exists(W.long_path(os.path.join(w.path, *rel.split("/")))) and os.path.isdir(W.long_path(w.path))
 
     def _here(self):
         """いま監視している会場・日：(監視フォルダのID, 監視係, 会場の前置き)。NAS をまだ確かめられていないときは None"""
@@ -2110,7 +2116,7 @@ class GotMarks:
                                 if key in m:
                                     m[nk] = m.pop(key)
                             ch = True
-                elif not os.path.exists(W.long_path(os.path.join(w.path, *r["rel"].split("/")))):
+                elif self._gone(w, r["rel"]):
                     with self.lock:              # PC受付などが消した：チェックが外れる
                         if self.mine.get(key) is r:
                             self.mine.pop(key, None)

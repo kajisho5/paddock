@@ -54,8 +54,12 @@ jobs:
           python-version: "3.13"
       - shell: bash
         run: |
+          python tests/tmp_win_rename.py || true
           git checkout -q origin/main -- sw_nas_operator.py sw_nas_watch.py
+          # 待ち時間だけテストに合わせる（直す前のコードは 3 秒ごと・15 秒の猶予が固定で、テストの待ち時間に入らないため）
+          sed -i 's/            time.sleep(3)$/            time.sleep(0.4)/; s/ or 0) < 15:/ or 0) < 0:/' sw_nas_operator.py
+          git diff --stat HEAD
           cd tests
-          for t in test_pair.Pair.test_peer_starts_later test_got_marks.GotMarks.test_day_switch_keeps_marks test_failsafe.Failsafe.test_start_without_nas; do
+          for t in test_pair.Pair.test_peer_starts_later test_got_marks.GotMarks.test_day_switch_keeps_marks test_got_marks.GotMarks.test_two_gates_no_false_alarm test_failsafe.Failsafe.test_start_without_nas test_failsafe.Failsafe.test_broken_files_come_back; do
             if python -m unittest $t > out.txt 2>&1; then echo "直す前でも成功: $t"; else echo "直す前は失敗: $t"; grep -E "Error" out.txt | tail -2; fi
           done

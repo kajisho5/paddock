@@ -1,6 +1,7 @@
-# Tauri 版 GATE の起動確認（GitHub Actions の Windows で）
-#   起動・画面とのやりとり・常に最前面・開いた窓が前に出る・2回目の起動・窓を閉じても動く・終了
-param([Parameter(Mandatory = $true)][string]$Zip, [string]$Out = "smoke")
+# PADDOCK GATE（Tauri の窓）の起動確認（GitHub Actions の Windows で）
+#   起動・画面とのやりとり・常に最前面・開いた窓が前に出る・2回目の起動・窓を閉じても動く・終了・アップデートの入れ替え
+#   -Prev：いま配っているバージョンの zip（会場の PC に入っているもの）。そこからこのバージョンへの入れ替えも確かめる
+param([Parameter(Mandatory = $true)][string]$Zip, [string]$Out = "smoke", [string]$Prev = "", [string]$Ver = "")
 $ErrorActionPreference = "Continue"
 $fail = 0
 function Bad($m) { Write-Host "::error::$m"; $script:fail = 1 }
@@ -168,4 +169,32 @@ if ((Count "PADDOCK_GATE") -eq 1) { Ok "戻したあとも窓は1つ" } else { B
 Shot "4-rollback"
 Quit "戻したあと"
 Copy-Item "$rt\shell.log" (Join-Path $Out "shell_after_rollback.log") -ErrorAction SilentlyContinue
+
+# いま配っているバージョンから、このバージョンへ（会場の PC で実際に起きる入れ替え。入れ替えるのは前のバージョンの exe）
+if ($Prev) {
+  $dst = Join-Path $env:RUNNER_TEMP "配布中のバージョン"
+  Remove-Item -Recurse -Force $dst -ErrorAction SilentlyContinue
+  Expand-Archive $Prev $dst
+  $dir = Join-Path $dst "PADDOCK_GATE"; $exe = Join-Path $dir "PADDOCK_GATE.exe"; $rt = Join-Path $dir "runtime"; $up = Join-Path $dir "runtime_update"
+  New-Item -ItemType Directory -Force (Join-Path $dir "sw_nas_operator_data") | Out-Null
+  Set-Content (Join-Path $dir "sw_nas_operator_data\update.json") '{"auto": false}'     # 本物のアップデートと重ならないように
+  Set-Content (Join-Path $dir "sw_nas_operator_data\open_settings.json") '{"enabled": true, "dbl": "show", "multi": "folder"}' # 架空の設定（引き継がれるか）
+  Start-Process $exe | Out-Null
+  $v = ""
+  for ($i = 0; $i -lt 90 -and -not ($v -match "PADDOCK GATE"); $i++) { Start-Sleep 1; $v = Ping }
+  Write-Host "配布中のバージョン: $v"
+  Quit "配布中のバージョン"
+  Stage "FROM_RELEASE.txt"
+  Start-Process $exe | Out-Null
+  $v = ""
+  for ($i = 0; $i -lt 120 -and -not ($v -match [regex]::Escape("`"$Ver`"")); $i++) { Start-Sleep 1; $v = Ping }
+  if ($v -match [regex]::Escape("`"$Ver`"")) { Ok "配布中のバージョンから入れ替わった $v（$i 秒）" } else { Bad "配布中のバージョンから入れ替わらない（$v）" }
+  for ($i = 0; $i -lt 60 -and ((Test-Path "$exe.prev") -or (Test-Path (Join-Path $dir "runtime_prev"))); $i++) { Start-Sleep 1 }
+  if (-not (Test-Path "$exe.prev") -and -not (Test-Path (Join-Path $dir "runtime_prev"))) { Ok "画面が出たのを確かめて片付けた（$i 秒）" } else { Bad "前の exe・runtime が残っている" }
+  if ((Get-Content (Join-Path $dir "sw_nas_operator_data\open_settings.json") -Raw) -match '"multi":\s*"folder"') { Ok "設定を引き継いだ" } else { Bad "設定が変わった" }
+  if ((Count "PADDOCK_GATE") -eq 1) { Ok "窓は1つ" } else { Bad "窓が $(Count 'PADDOCK_GATE') 個" }
+  Shot "5-from-release"
+  Quit "配布中のバージョンからの入れ替えのあと"
+  Copy-Item "$rt\shell.log" (Join-Path $Out "shell_from_release.log") -ErrorAction SilentlyContinue
+}
 exit $fail

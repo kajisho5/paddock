@@ -602,8 +602,12 @@ fn do_quit(app: AppHandle) {
 /// エンジンを起動できなかった・止まった。入れ替えたばかりなら、前のバージョンに戻して起動し直す
 fn engine_failed(app: &AppHandle, msg: String) {
     if let Some(st) = app.try_state::<Arc<Shared>>() {
-        if let Some(u) = updater(&st.dir).filter(|u| u.pending()) {
+        if let Some(u) = updater(&st.dir).filter(|u| u.pending() && !u.asked()) {
             st.note("アップデート：新しいバージョンのエンジンが起動できないため、前のバージョンに戻します");
+            if let Some(mut c) = st.child.lock().unwrap().take() {
+                let _ = c.kill(); // 応えないまま動いているエンジン（runtime の中のファイルを使っていると戻せない）
+                let _ = c.wait();
+            }
             let why = msg.split_whitespace().collect::<Vec<_>>().join(" ");
             u.ask_roll_back(&why.chars().take(300).collect::<String>());
             if u.relaunch() {
@@ -854,25 +858,39 @@ fn selftest(app: AppHandle, st: Arc<Shared>) {
 // ---------------------------------------------------------------- WebView2 が無いとき・窓を作れないとき
 /// これまでの形で動かし、エンジンが止まるまで待つ（エラーで止まったら知らせる）
 fn fallback_run(st: &Shared) {
-    match spawn_engine(st, true) {
-        Err(e) => plain_message(APP, &e),
-        Ok((mut c, logp)) => match c.wait() {
-            Ok(code) if !code.success() => {
-                st.note(&format!("エンジンがエラーで止まりました（{:?}）", code.code()));
-                if let Some(u) = updater(&st.dir).filter(|u| u.pending()) {
-                    u.ask_roll_back(&format!("エンジンがエラーで止まりました（{:?}）", code.code())); // 前のバージョンに戻して起動し直す
-                    if u.relaunch() {
-                        return;
-                    }
+    let (mut c, logp) = match spawn_engine(st, true) {
+        Ok(x) => x,
+        Err(e) => return plain_message(APP, &e),
+    };
+    fallback_confirm(st);
+    let code = match c.wait() {
+        Ok(code) if !code.success() => code.code(),
+        _ => return,
+    };
+    st.note(&format!("エンジンがエラーで止まりました（{:?}）", code));
+    if let Some(u) = updater(&st.dir).filter(|u| u.pending() && !u.asked()) {
+        u.ask_roll_back(&format!("エンジンがエラーで止まりました（{:?}）", code)); // 前のバージョンに戻して起動し直す
+        if u.relaunch() {
+            return;
+        }
+    }
+    plain_message(APP, &format!("PADDOCK GATE が止まりました（終了コード {:?}）。\n\n{}\n\n記録: {}", code, log_tail(&logp), logp.display()));
+}
+
+/// これまでの形で動かしているとき：エンジンが応えたら、入れ替えたバージョンが動いたとみなす
+fn fallback_confirm(st: &Shared) {
+    let port = st.port;
+    if let Some(u) = updater(&st.dir).filter(|u| u.pending()) {
+        thread::spawn(move || {
+            for _ in 0..60 {
+                thread::sleep(Duration::from_secs(2));
+                if ping_version(port).as_deref() == Some(VERSION) {
+                    u.confirm();
+                    u.log(&format!("v{} が動いたので、前のバージョンを片付けました", VERSION));
+                    return;
                 }
-                plain_message(APP, &format!("PADDOCK GATE が止まりました（終了コード {:?}）。\n\n{}\n\n記録: {}", code.code(), log_tail(&logp), logp.display()));
             }
-            _ => {
-                if let Some(u) = updater(&st.dir).filter(|u| u.pending()) {
-                    u.confirm(); // エラーなく動いて終わった
-                }
-            }
-        },
+        });
     }
 }
 
