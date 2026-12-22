@@ -140,8 +140,8 @@ class Failsafe(unittest.TestCase):
         self.t.talk(a, data=b"new slide", age=10)
         g.day("1日目")
         until(lambda: g.mgr.track.get(ROOT + "|" + a, {}).get("n") == 1, what="差替の回数")
-        ev = [e for e in g.mgr.events if e.get("repl")]
-        self.assertTrue(ev and ev[-1]["while_stopped"])
+        ev = until(lambda: [e for e in list(g.mgr.events) if e.get("repl")], what="変更ログ")
+        self.assertTrue(ev[-1]["while_stopped"])
 
 
 if __name__ == "__main__":

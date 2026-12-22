@@ -42,7 +42,10 @@ foreach ($a in @(@{ n = "PADDOCK_SCOUT"; t = "PADDOCK SCOUT"; port = 8790; src =
   $n = 0
   for ($i = 0; $i -lt 60 -and $n -lt 1; $i++) { Start-Sleep 1; try { $n = @((Invoke-RestMethod "$base/api/state" -Headers $h).roots[0].groups | Where-Object { $_.key -like "*001_架空A" }).Count } catch { } }
   if ($n -eq 1) { Ok "共有フォルダの演者を読めた" } else { Bad "共有フォルダの演者を読めない" }
-  Start-Sleep 5
+  $win = $null                                             # 画面（Chrome / Edge のアプリの窓）が出たか
+  for ($i = 0; $i -lt 60 -and -not $win; $i++) { Start-Sleep 1; $win = Get-Process | Where-Object { $_.MainWindowTitle -like "*$($a.t)*" } | Select-Object -First 1 }
+  if ($win) { Ok "画面の窓が出た（$($win.ProcessName)、$i 秒）" } else { Bad "画面の窓が出ない" }
+  Start-Sleep 3
   Shot $a.n
   if (@(Get-Process | Where-Object { $_.ProcessName -like "$($a.n)*" -and $_.MainWindowTitle -match "cmd|python|core" }).Count -eq 0) { Ok "黒い画面が出ない" } else { Bad "黒い画面が出ている" }
   if (Get-ChildItem $dir -Directory | Where-Object { $_.Name -like "*_data" }) { Ok "設定・記録は exe の横" } else { Bad "設定・記録のフォルダが無い" }
