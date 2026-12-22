@@ -6,6 +6,7 @@ import type { Config, Mark } from "../types";
 import { refresh, store, toast, useApp } from "../store";
 import { Icon } from "./Icons";
 import { Modal } from "./Modal";
+import { UpdateSettings } from "./Update";
 import { Segmented } from "../design/ui";
 import { OpSection, opPrepare, opReady, OpSetupGuide, pairSettingsSave, pairUnsaved } from "../op/OpSettings";
 import { OpenSettings, openSettingsSave } from "../op/Opener";
@@ -170,7 +171,7 @@ function SettingsBody() {
     <textarea id="ig" spellCheck={false} value={ig} onChange={(e) => setIg(e.target.value)} />
     <p className="hint"><button className="ghost" onClick={() => { setIg((DEF?.ignore || []).join("\n")); edited(); }}>初期値に戻す</button>　設定の保存先: <span className="mono">{DATA}</span></p>
       </>;
-      if (!IS_OP) return <><h3>監視フォルダ</h3>{rootsMain}{rootsHint}{rest}</>;
+      if (!IS_OP) return <><h3>監視フォルダ</h3>{rootsMain}{rootsHint}{rest}<UpdateSettings /></>;
       return <>
         <Segmented className="cfgtabs" label="設定の切り替え" value={tab} onChange={setTab} items={[
           { v: "base", id: "tBase", label: "会場とコピー先" }, { v: "open", id: "tOpen", label: "スライドを開く" }, { v: "adv", id: "tAdv", label: "詳細" }]} />

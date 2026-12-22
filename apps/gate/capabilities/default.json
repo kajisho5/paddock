@@ -1,0 +1,22 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "gate-main",
+  "description": "画面（このPCで動く PADDOCK GATE のエンジン）から、ウィンドウの操作を呼べるようにする",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*/*",
+      "http://localhost:*/*"
+    ]
+  },
+  "permissions": [
+    "allow-ready",
+    "allow-show",
+    "allow-slide-opening",
+    "allow-slide-open-failed",
+    "allow-get-pinned",
+    "allow-set-pinned"
+  ]
+}

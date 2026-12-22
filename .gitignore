@@ -5,8 +5,9 @@ __pycache__/
 ui/dist-design/
 build/
 dist/
-tauri/gate/target/
-tauri/gate/gen/
+/target/
+apps/*/gen/
+apps/*/permissions/
 ppt.ps1
 tests/update_rs/target/
 tests/update_rs/Cargo.lock

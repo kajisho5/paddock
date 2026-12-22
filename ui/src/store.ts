@@ -5,6 +5,7 @@ import { api, enc } from "./api";
 import { IS_OP, IS_RX, APP_TITLE } from "./boot";
 import type { AppState, Ev, Folder, Group, Root } from "./types";
 import { cmpDay, dayInfo, fuOf, lay, parts, ymd } from "./lib/layout";
+import { IN_SHELL, shellShow } from "./lib/shell";
 import { cmpName, ls, nfc, whereText } from "./lib/util";
 
 export type View = "list" | "board";
@@ -240,14 +241,14 @@ function flushN() {
       body: items.slice(0, 4).map((i) => (i.x.where ? whereText(i.x.where) + " › " : "") + nfc(i.x.title) + "  " + (i.kind === "inc" ? "受信中" : i.x.summary)).join("\n") + (items.length > 4 ? "\n…" : ""),
       tag: "sw-batch", requireInteraction: !!S.ui.sticky, silent: !!S.ui.sound || !snd.length, ...({ renotify: true } as any),
     });
-    n.onclick = (e) => { e.preventDefault(); window.focus(); showLog(); n.close(); }; return;
+    n.onclick = (e) => { e.preventDefault(); shellShow(); showLog(); n.close(); }; return;
   }
   items.forEach((i) => {
     const x = i.x;
     const n = new Notification((x.while_stopped ? "[不在中の変更] " : "") + (i.kind === "inc" ? "受信中: " : "") + (x.repl ? "【差し替え" + x.repl + "回目】" : "") + nfc(x.title),
       { body: bodyOf(x), tag: i.tag, requireInteraction: !!S.ui.sticky, silent: !!S.ui.sound || !i.sound, ...({ renotify: i.re } as any) });
     n.onclick = (e) => {
-      e.preventDefault(); window.focus();
+      e.preventDefault(); shellShow();
       if (x.group != null) { selectGroup(x.root, x.group); if (S.ui.click === "both" && S.ui.os_open) openOS(x.root, x.group); } else showLog();
       n.close();
     };
@@ -284,7 +285,7 @@ export async function testNotify() {
   chime(false);
   if ("Notification" in window && Notification.permission === "granted") {
     const n = new Notification(APP_TITLE + " テスト通知", { body: "この通知が見えていれば設定OKです", tag: "sw-test", silent: !!store.S?.ui.sound });
-    n.onclick = () => { window.focus(); n.close(); };
+    n.onclick = () => { shellShow(); n.close(); };
   } else toast("通知が許可されていません（音のみ再生）", 4000);
 }
 
@@ -360,4 +361,5 @@ export function startApp() {
   setInterval(() => { store.tick++; store.emit(); }, 30000);   // セッションの進行状況・「◯分前」の表示を更新
   api("/api/ping").then((j: any) => { store.appVersion = j.version || ""; store.emit(); }).catch(() => {});
   loadState().catch((e) => { store.folderErr = "起動できません: " + e.message; store.emit(); });
+  if (IN_SHELL() && !IS_OP && "Notification" in window && Notification.permission === "default") askPerm();   // 専用のウィンドウでは、通知はアプリが許可する
 }

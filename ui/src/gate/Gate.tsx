@@ -332,12 +332,6 @@ export function GateApp() {
   const s = useApp(); const M = build();
   usePoll(stageLoad, 3000);   // バックアップPCとそろえているときも数秒で反映
   usePoll(gotLoad, 3000);
-  /* 新しいバージョンの用意ができたら1回だけ知らせる（入れ替えは次の起動のとき） */
-  const updShown = useRef("");
-  usePoll(async () => {
-    const u: any = await api("/api/op/update", undefined, { ms: 8000 });
-    if (u.ready && u.ready !== updShown.current) { updShown.current = u.ready; toast("PADDOCK GATE の新しいバージョン v" + u.ready + " の用意ができました。次に起動したときに入れ替わります（［設定］→［詳細］→ アップデート から今すぐ入れ替えることもできます）", 10000); }
-  }, 60000, 5000);
   const ses = M ? curSes(M) : null;
   const [menu, setMenu] = useState<{ x: number; y: number; g: string; s?: string } | null>(null);
   useEffect(() => { setMenu(null); }, [ses?.key, M?.day, s.q]);

@@ -45,7 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 同梱Python�
 import sw_nas_watch as W  # noqa: E402
 
 APP_NAME = "PADDOCK SADDLE"
-VERSION = "1.6.22"
+VERSION = "1.7.0"
 DEFAULT_PORT = 8795
 RX_TMP = ".swnr_"                      # NASへ書く途中の一時ファイル（PADDOCK SCOUT は常に無視する）
 CHUNK = 1 << 20
@@ -1222,7 +1222,7 @@ class RxHandler(W.Handler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-                         "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+                         "img-src 'self' data:; connect-src 'self' http://ipc.localhost ipc:; frame-ancestors 'none'; base-uri 'none'")   # ipc：ウィンドウ（exe）とのやりとり
         self.end_headers()
         self.wfile.write(body)
 
@@ -1238,7 +1238,7 @@ class RxHandler(W.Handler):
             if u.path in ("/", "/index.html"):
                 return self.send_page()
             if u.path == "/api/ping":
-                return self.send_json({"app": APP_NAME, "version": VERSION, "ppid": os.getppid()})
+                return self.send_json(W.ping_info(self.server, APP_NAME, VERSION))
             if not u.path.startswith("/api/rx/"):
                 return super().do_GET()
             RX = self.RX
@@ -1411,6 +1411,7 @@ def main():
     srv.allowed_hosts = {"127.0.0.1:%d" % a.port, "localhost:%d" % a.port, "[::1]:%d" % a.port}
     srv.page = build_page()
     srv.rx = Rx(mgr, data_dir, a.drive)
+    srv.upd = W.Updater(mgr, APP_NAME, VERSION, "SW_NAS_RECEPTION_HOME", ("sw_nas_reception.pyc", "sw_nas_watch.pyc"))
     srv.quit_block = lambda: ("受け取り・NASへの書き込みの途中です。終わってから終了してください"
                               if any(j.get("state") == "run" for j in list(srv.rx.jobs.values())) else "")
     mgr.start()

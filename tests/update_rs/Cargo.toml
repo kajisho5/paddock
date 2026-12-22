@@ -1,4 +1,4 @@
-# アップデートの入れ替え（tauri/gate/src/update.rs）だけを、窓の部品なしで確かめる
+# アップデートの入れ替え（shell/src/update.rs）だけを、ウィンドウの部品なしで確かめる
 [package]
 name = "update-test"
 version = "0.0.0"

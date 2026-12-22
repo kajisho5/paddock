@@ -1,2 +1,2 @@
-#[path = "../../../tauri/gate/src/update.rs"]
+#[path = "../../../shell/src/update.rs"]
 pub mod update;

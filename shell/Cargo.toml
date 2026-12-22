@@ -1,0 +1,16 @@
+[package]
+name = "paddock-shell"
+version = "0.0.0"
+description = "PADDOCK の3つのアプリで共通のウィンドウ（起動・タスクバーのアイコン・アップデートの入れ替え）"
+authors = ["SEVENTHWELL"]
+edition = "2021"
+publish = false
+
+[dependencies]
+tauri = { workspace = true }
+tauri-plugin-single-instance = { workspace = true }
+tauri-plugin-dialog = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }

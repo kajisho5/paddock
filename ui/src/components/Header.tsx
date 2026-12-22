@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Root } from "../types";
 import { APP_SUB, APP_TITLE, IS_OP, IS_RX } from "../boot";
+import { IN_SHELL } from "../lib/shell";
 import { hms, nfc, cx } from "../lib/util";
 import { allDays, askPerm, loadState, quitApp, markAllSeen, OPON, opDests, setFollow, setView, testNotify, toast, useApp } from "../store";
 import { Icon } from "./Icons";
@@ -166,8 +167,8 @@ export function Banner() {
     let warn = false;
     if (!S.roots.length) body.push(<span key="n">監視するNASのフォルダがまだ設定されていません。<button className="pri" onClick={() => openCfg()}>設定を開く</button></span>);
     else if (!("Notification" in window)) { body.push(<span key="n">このブラウザはデスクトップ通知に対応していません。Chrome / Edge で開いてください。</span>); warn = true; }
-    else if (Notification.permission === "default") body.push(<span key="n">デスクトップ通知がまだ許可されていません。<button className="pri" onClick={askPerm}>通知を許可</button></span>);
-    else if (Notification.permission === "denied") { body.push(<span key="n">デスクトップ通知がブロックされています。Chrome / Edge のサイト設定で 127.0.0.1 の「通知」を許可してください（音とログ表示は動作します）</span>); warn = true; }
+    else if (Notification.permission === "default" && !IN_SHELL()) body.push(<span key="n">デスクトップ通知がまだ許可されていません。<button className="pri" onClick={askPerm}>通知を許可</button></span>);
+    else if (Notification.permission === "denied") { body.push(<span key="n">{IN_SHELL() ? "このPCでは、デスクトップ通知を出せません（音とログ表示は動作します）" : "デスクトップ通知がブロックされています。Chrome / Edge のサイト設定で 127.0.0.1 の「通知」を許可してください（音とログ表示は動作します）"}</span>); warn = true; }
     else if (!S.local) { body.push(<span key="n">閲覧専用で表示中（別端末）。既読・設定などの操作は監視PC側で行ってください。</span>); warn = true; }
     if (S.op_moved) { body.unshift(<span key="m">このPCでは「会場オペレーターモード」（発表PCへのコピー）を使っていました。コピーは <b>PADDOCK GATE</b> に分かれたため、このアプリではコピーしません。発表PCでは PADDOCK GATE を使ってください（このアプリと同じ場所にZIPを展開すれば、はじめて起動したときに会場・コピー先の設定を引き継ぎます）。</span>); warn = true; }
     if (offd.length) { body.unshift(<span key="d">{offd.map((d) => `コピー先「${d.label}」に接続できません（つながったら自動でコピーします）`).join("　")}</span>); warn = true; }

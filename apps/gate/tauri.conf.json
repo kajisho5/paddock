@@ -1,0 +1,23 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PADDOCK GATE",
+  "identifier": "com.seventhwell.paddock.gate",
+  "build": {
+    "frontendDist": "../../shell/splash"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../../exe/icons/operator.ico",
+      "../../brand/icons/operator_1024.png"
+    ],
+    "copyright": "Copyright (c) 2026 SEVENTHWELL. All rights reserved."
+  }
+}
