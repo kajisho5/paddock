@@ -122,6 +122,10 @@ Copy-Item "$rt\shell.log", "$rt\last_run.log", "$rt\selftest.txt" $Out -ErrorAct
 # アップデートの入れ替え：エンジンが用意したもの（runtime_update）を、次の起動で入れ替えて起動し直す
 $env:PADDOCK_SELFTEST = ""
 $up = Join-Path $dir "runtime_update"
+function WaitUi($n) {   # 窓と画面がつながるまで待つ（起動の途中で終了を頼むと、窓がエンジンを待ち続けて runtime をつかんだままになる）
+  for ($i = 0; $i -lt 60; $i++) { if (([regex]::Matches((Get-Content "$rt\shell.log" -Raw -Encoding utf8 -ErrorAction SilentlyContinue), "画面とつながりました")).Count -ge $n) { return }; Start-Sleep 1 }
+  Write-Host "（窓と画面がつながったのを確かめられません）"
+}
 function Stage($mark) {   # エンジンが用意したのと同じ置き方をする
   $tmp = Join-Path $env:RUNNER_TEMP "upd_src"
   Remove-Item -Recurse -Force $tmp, $up -ErrorAction SilentlyContinue
@@ -135,6 +139,7 @@ function Quit($when) {
   $key = (Get-Content "$rt\shell.key" -Raw).Trim()
   try { Invoke-WebRequest -UseBasicParsing -Method POST -Headers @{ "X-SW-Shell" = $key } -ContentType "application/json" -Body "{}" http://127.0.0.1:8797/api/shell/quit | Out-Null } catch { Bad "終了を頼めない（$when）: $_" }
   for ($i = 0; $i -lt 30 -and ((Count "PADDOCK_GATE") + (Count "PADDOCK_GATE_core")) -gt 0; $i++) { Start-Sleep 1 }
+  if (((Count "PADDOCK_GATE") + (Count "PADDOCK_GATE_core")) -gt 0) { Bad "終わらない（$when）" }
 }
 Stage "UPDATED.txt"
 $dataBefore = Get-ChildItem $dir -Directory | Where-Object { $_.Name -like "*_data" } | ForEach-Object { $_.Name }
@@ -183,6 +188,7 @@ if ($Prev) {
   $v = ""
   for ($i = 0; $i -lt 90 -and -not ($v -match "PADDOCK GATE"); $i++) { Start-Sleep 1; $v = Ping }
   Write-Host "配布中のバージョン: $v"
+  WaitUi 1
   Quit "配布中のバージョン"
   Stage "FROM_RELEASE.txt"
   Start-Process $exe | Out-Null
@@ -193,6 +199,7 @@ if ($Prev) {
   if (-not (Test-Path "$exe.prev") -and -not (Test-Path (Join-Path $dir "runtime_prev"))) { Ok "画面が出たのを確かめて片付けた（$i 秒）" } else { Bad "前の exe・runtime が残っている" }
   if ((Get-Content (Join-Path $dir "sw_nas_operator_data\open_settings.json") -Raw) -match '"multi":\s*"folder"') { Ok "設定を引き継いだ" } else { Bad "設定が変わった" }
   if ((Count "PADDOCK_GATE") -eq 1) { Ok "窓は1つ" } else { Bad "窓が $(Count 'PADDOCK_GATE') 個" }
+  WaitUi 2
   Shot "5-from-release"
   Quit "配布中のバージョンからの入れ替えのあと"
   Copy-Item "$rt\shell.log" (Join-Path $Out "shell_from_release.log") -ErrorAction SilentlyContinue

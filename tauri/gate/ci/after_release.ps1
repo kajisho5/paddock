@@ -26,6 +26,7 @@ $v = ""
 for ($i = 0; $i -lt 90 -and -not $v; $i++) { Start-Sleep 1; $v = Ver }
 Write-Host "起動したバージョン: $v"
 if (-not $v -or $v -eq $Ver) { Write-Host "::error::前のリリースが起動しない（$v）"; End 1 }
+for ($i = 0; $i -lt 60 -and -not ((Get-Content "$dir\runtime\shell.log" -Raw -Encoding utf8 -ErrorAction SilentlyContinue) -match "画面とつながりました"); $i++) { Start-Sleep 1 }
 $u = $null
 $i = 0
 foreach ($try in 1..5) {      # 出したばかりのリリースが、GitHub の一覧に出るまで少しかかることがある
